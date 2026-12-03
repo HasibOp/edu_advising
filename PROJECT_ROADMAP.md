@@ -33,19 +33,20 @@ Facts from the plan (Plan §1, §13):
 - Advising is the only main module.
 - No live payment gateway. No separate Dean login: Dr. MK signs in as an instructor.
 
-### Where we stand (28 Oct 2026)
+### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
 - `flutter analyze`: no issues. `flutter test`: **74 tests pass** (03 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
-- The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 28 Oct is pushed.
+- The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
+- Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
 
 ### Pending work, in order
 
 | # | Work | Who | Why it matters |
 |---|---|---|---|
-| 1 | Install `dist/EDU-Advising.apk` on at least two real Android phones and run the phone test script (§3.1) | TBD | Nothing was tested on a real device. This is the biggest open risk before 01 Nov |
-| 2 | Pull the latest `main` on every laptop before working (`git pull`) | Everyone | Two laptops changed the code on 26-28 Oct; work from one copy |
+| 1 | Install `dist/EDU-Advising.apk` (rebuilt 03 Dec) on at least two real Android phones and run the phone test script (§3.1) | TBD | Nothing was tested on a real device. This is the biggest open risk; the 01 Nov frontend date has passed |
+| 2 | Get the latest `main` on every laptop before working. Anyone who pulled commit `f63bff3` must run `git fetch` then `git reset --hard origin/main` (commit or copy local work first) | Everyone | `main` was force-pushed on 03 Dec (commit `f63bff3` replaced by `5503f2a`, same code) |
 | 3 | Spot-check routine, exam routine and offer list against the source PDFs, semesters 4, 10 and 11 (§3.2) | TBD | Plan §19 requires it |
 | 4 | Fill the 4 lab sections that have no time (§Phase 1) | TBD | They show "TBA" |
 | 5 | Take a screenshot of every screen for the report (§3.3) | TBD | Plan §17 step 12 |
@@ -134,7 +135,7 @@ The data lives in memory: closing the app resets everything.
 
 ### Commit and push
 
-Everything up to 28 Oct is on GitHub. Always `git pull` before you start, then:
+Everything up to 03 Dec is on GitHub. Always `git pull` before you start, then:
 
 ```
 git status
@@ -349,6 +350,8 @@ Known issues from the old demo (Plan §20), all avoided:
 | 3.6 | Optional: a student "Apply for special consideration" button, if the team wants it | Team | DECISION | Decision recorded here |
 | - | Prerequisites from the catalog, deposit form link, staff windows, PDF screens, credit limit, clash alerts, layout fixes | - | DONE (27 Oct) | - |
 | - | Project on GitHub | - | DONE | `HasibOp/edu_advising` |
+| 3.7 | Fix the frontend items in "Known minor issues" (double-tap Save, FAQ keyword matching, split-lab seat change, notification refresh) | Hasibur | **DONE** (03 Dec) | 74 tests pass |
+| 3.8 | Rebuild the APK with these fixes, commit and push | Hasibur | **DONE** (03 Dec) | `dist/EDU-Advising.apk`; `5503f2a` on GitHub |
 
 ### 3.1 Phone test script
 
@@ -481,6 +484,7 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 - New tests: 71 -> 74.
 - Installed the Android SDK on this laptop at `C:\AndroidSdk` (command-line tools, platform-tools, Android 36, build-tools 36.0.0, NDK 28.2.13676358); builds use `C:\Program Files\Java\jdk-23`.
 - Rebuilt `dist/EDU-Advising.apk` (universal, Android 7.0+, 60 MB). Not yet run on a device.
+- Committed and pushed as `5503f2a`. The first push (`f63bff3`) had a `Co-Authored-By: Claude` line, which made "claude" appear under Contributors on GitHub; the message was reworded and force-pushed (same code), then an empty `Refresh` commit (`bbfee67`) was pushed. GitHub's API and Insights -> Contributors now show only HasibOp; the sidebar box on the repository page is cached by GitHub and may still show "claude" for a while (ask GitHub Support if it stays).
 
 ## Rules for AI assistants on this repository
 
@@ -492,5 +496,6 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 - In widget tests, await `MockApiService` calls inside `tester.runAsync`; a plain `await` hangs because the mock uses timers.
 - Do not claim the app works "on a phone" until the phone test script (§3.1) has been run on a device.
 - Update this file when a task changes status.
-- Build settings for this laptop are in §1 (SDK `D:\Android\Sdk`, JDK `D:\Android Studio\jbr`). Do not install a second JDK or SDK.
+- Build settings are in §1: `H:` laptop SDK `D:\Android\Sdk`, JDK `D:\Android Studio\jbr`; `E:` laptop SDK `C:\AndroidSdk`, JDK `C:\Program Files\Java\jdk-23`. Do not install a second JDK or SDK.
+- Never add `Co-Authored-By: Claude` or any other AI attribution to commit messages or pull requests (decided 03 Dec 2026).
 - The first laptop has 8 GB RAM. Prefer `flutter run` on a USB phone or `-d chrome` over the emulator.
