@@ -152,6 +152,7 @@ class _NoticeFormState extends State<_NoticeForm> {
   late final _body = TextEditingController(text: widget.notice?.body);
   late String _category = widget.notice?.category ?? 'Advising';
   late bool _pinned = widget.notice?.pinned ?? false;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -161,6 +162,8 @@ class _NoticeFormState extends State<_NoticeForm> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
     final user = context.read<AuthProvider>().user!;
     final notice = Notice(
       id: widget.notice?.id ?? '',
@@ -175,7 +178,9 @@ class _NoticeFormState extends State<_NoticeForm> {
       () => context.read<ApiService>().saveNotice(user, notice),
       success: widget.notice == null ? 'Notice posted' : 'Notice updated',
     );
-    if (ok && mounted) Navigator.pop(context, true);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok) Navigator.pop(context, true);
   }
 
   @override
@@ -220,12 +225,12 @@ class _NoticeFormState extends State<_NoticeForm> {
             ),
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 minimumSize: const Size.fromHeight(48),
               ),
-              child: const Text('Save'),
+              child: Text(_saving ? 'Saving...' : 'Save'),
             ),
           ],
         ),
@@ -337,6 +342,7 @@ class _FaqFormState extends State<_FaqForm> {
   late final _answer = TextEditingController(text: widget.faq?.answer);
   late final _keywords = TextEditingController(text: widget.faq?.keywords.join(', '));
   late String _category = widget.faq?.category ?? 'Advising';
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -347,6 +353,8 @@ class _FaqFormState extends State<_FaqForm> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
     final user = context.read<AuthProvider>().user!;
     final faq = Faq(
       id: widget.faq?.id ?? '',
@@ -364,7 +372,9 @@ class _FaqFormState extends State<_FaqForm> {
       () => context.read<ApiService>().saveFaq(user, faq),
       success: widget.faq == null ? 'FAQ added' : 'FAQ updated',
     );
-    if (ok && mounted) Navigator.pop(context, true);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok) Navigator.pop(context, true);
   }
 
   @override
@@ -411,12 +421,12 @@ class _FaqFormState extends State<_FaqForm> {
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 minimumSize: const Size.fromHeight(48),
               ),
-              child: const Text('Save'),
+              child: Text(_saving ? 'Saving...' : 'Save'),
             ),
           ],
         ),

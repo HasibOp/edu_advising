@@ -18,15 +18,34 @@ import '../../widgets/state_views.dart';
 import 'staff_advise_screen.dart';
 
 Future<bool> changeSeatsDialog(BuildContext context, CourseSection s) async {
-  final main = s.parts.first;
-  final room = Catalog.instance.roomCapacity(s.courseCode, main.sectionNo);
+  var part = s.parts.first;
+  if (s.parts.length > 1) {
+    final picked = await showDialog<SectionPart>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Which part of ${s.fullLabel}?'),
+        children: [
+          for (final p in s.parts)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, p),
+              child: Text('${Formatters.sectionLabel(s.courseCode, p.sectionNo)}: '
+                  '${p.enrolled} / ${p.capacity} seats taken'),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !context.mounted) return false;
+    part = picked;
+  }
+  final label = Formatters.sectionLabel(s.courseCode, part.sectionNo);
+  final room = Catalog.instance.roomCapacity(s.courseCode, part.sectionNo);
   final value = await textInputDialog(
     context,
-    title: 'Change seats of ${s.label}',
-    message: 'Now ${main.capacity} seats, ${main.enrolled} taken.\n'
-        'Allowed: ${main.enrolled} to $room (room capacity).',
+    title: 'Change seats of $label',
+    message: 'Now ${part.capacity} seats, ${part.enrolled} taken.\n'
+        'Allowed: ${part.enrolled} to $room (room capacity).',
     label: 'New capacity',
-    initial: '${main.capacity}',
+    initial: '${part.capacity}',
     confirmLabel: 'Save',
     keyboardType: TextInputType.number,
     required: true,
@@ -39,8 +58,8 @@ Future<bool> changeSeatsDialog(BuildContext context, CourseSection s) async {
   }
   return runWithFeedback(
     context,
-    () => context.read<StaffProvider>().changeSeats(s.id, capacity),
-    success: '${s.label} now has $capacity seats',
+    () => context.read<StaffProvider>().changeSeats(s.id, capacity, partNo: part.sectionNo),
+    success: '$label now has $capacity seats',
   );
 }
 

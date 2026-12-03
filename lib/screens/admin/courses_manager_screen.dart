@@ -213,6 +213,7 @@ class _CourseFormState extends State<_CourseForm> {
   late final _credits = TextEditingController(
       text: widget.existing == null ? '3' : Formatters.credits(widget.existing!.credits));
   final _capacity = TextEditingController(text: '30');
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -224,6 +225,8 @@ class _CourseFormState extends State<_CourseForm> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
     final user = context.read<AuthProvider>().user!;
     final ok = await runWithFeedback(
       context,
@@ -238,7 +241,9 @@ class _CourseFormState extends State<_CourseForm> {
           ),
       success: widget.existing == null ? 'Course added' : 'Course updated',
     );
-    if (ok && mounted) Navigator.pop(context, true);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok) Navigator.pop(context, true);
   }
 
   @override
@@ -299,12 +304,12 @@ class _CourseFormState extends State<_CourseForm> {
               ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 minimumSize: const Size.fromHeight(48),
               ),
-              child: const Text('Save'),
+              child: Text(_saving ? 'Saving...' : 'Save'),
             ),
           ],
         ),

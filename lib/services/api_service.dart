@@ -41,7 +41,9 @@ abstract class ApiService {
   Future<FinanceSummary> fetchFinance(String studentId);
 
   Future<List<CourseSection>> fetchSections({int? semesterNo});
-  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity);
+  /// Changes the seats of one part of a section. [partNo] is the part's
+  /// section number (for a split lab, 11 means `.11`); null means the first part.
+  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity, {int? partNo});
 
   Future<List<Enrollment>> fetchEnrollments(String studentId);
   Future<List<Enrollment>> fetchSectionEnrollments(String sectionId);

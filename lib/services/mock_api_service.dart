@@ -615,27 +615,30 @@ class MockApiService implements ApiService {
   }
 
   @override
-  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity) async {
+  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity,
+      {int? partNo}) async {
     await _delay();
     final s = _section(sectionId);
     if (!actor.isStaff) throw const ApiException('Only faculty or the Dean can change seats.');
     if (!_owns(actor, s)) {
       throw ApiException('${s.label} is not your course. Only the Dean can change it.');
     }
-    final main = s.parts.first;
-    final room = _catalog.roomCapacity(s.courseCode, main.sectionNo);
-    if (capacity < main.enrolled) {
-      throw ApiException('Cannot go below the current enrolment (${main.enrolled}).');
+    final index = partNo == null ? 0 : s.parts.indexWhere((p) => p.sectionNo == partNo);
+    if (index < 0) throw ApiException('${s.label} has no part .$partNo.');
+    final part = s.parts[index];
+    final room = _catalog.roomCapacity(s.courseCode, part.sectionNo);
+    if (capacity < part.enrolled) {
+      throw ApiException('Cannot go below the current enrolment (${part.enrolled}).');
     }
     if (capacity > room) {
       throw ApiException('Cannot go above the room capacity ($room).');
     }
-    final before = main.capacity;
-    _sections[s.id] = s.copyWith(parts: [
-      main.copyWith(capacity: capacity),
-      ...s.parts.skip(1),
-    ]);
-    _log(actor, AuditAction.seatChange, s.id, '${s.label}: $before -> $capacity seats');
+    final before = part.capacity;
+    final parts = [...s.parts];
+    parts[index] = part.copyWith(capacity: capacity);
+    _sections[s.id] = s.copyWith(parts: parts);
+    final partLabel = Formatters.sectionLabel(s.courseCode, part.sectionNo);
+    _log(actor, AuditAction.seatChange, s.id, '$partLabel: $before -> $capacity seats');
     _promoteWaitlist(s.id);
     return _sections[s.id]!;
   }

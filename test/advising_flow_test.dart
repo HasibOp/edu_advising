@@ -198,6 +198,21 @@ void main() {
     expect(changed.capacity, 30);
   });
 
+  test('seat change on a split lab changes only the chosen part', () async {
+    final s = await section('PHY 102', 2, 1);
+    expect(s.parts.length, greaterThan(1));
+    final first = s.parts.first;
+    final second = s.parts[1];
+    final room = Catalog.instance.roomCapacity('PHY 102', second.sectionNo);
+    final target = second.capacity == room ? room - 1 : room;
+    final changed = await api.changeSeats(dean, s.id, target, partNo: second.sectionNo);
+    expect(changed.parts.first.capacity, first.capacity);
+    expect(changed.parts[1].capacity, target);
+    expect(() => api.changeSeats(dean, s.id, 20, partNo: 99), throwsA(isA<ApiException>()));
+    final logs = await api.fetchAuditLogs();
+    expect(logs.first.details, contains('PHY 102.${second.sectionNo}'));
+  });
+
   test('Revoke makes a cleared student Not cleared and blocks advising', () async {
     final s = await section('CSE 459', 10, 3);
     final updated = await api.setClearance(admin, '233000001', ClearanceAction.revoke);

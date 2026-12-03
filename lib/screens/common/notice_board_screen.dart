@@ -56,6 +56,12 @@ class _NoticeBoardScreenState extends State<NoticeBoardScreen> {
   String? _category;
 
   @override
+  void initState() {
+    super.initState();
+    context.read<NotificationProvider>().refresh();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final provider = context.watch<NotificationProvider>();
     final categories = provider.notices.map((n) => n.category).toSet().toList()..sort();

@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../models/app_user.dart';
 import '../models/portal.dart';
@@ -22,8 +22,13 @@ class NotificationProvider extends ChangeNotifier {
   int get unreadNotifications => _notifications.where((n) => !n.read).length;
   int get unreadCount => unreadNotices + unreadNotifications;
 
+  /// Reloads when the app comes back to the foreground, so a notice posted
+  /// while the app was in the background shows up without a manual refresh.
+  AppLifecycleListener? _lifecycle;
+
   Future<void> load(AppUser user) async {
     _user = user;
+    _lifecycle ??= AppLifecycleListener(onResume: refresh);
     await refresh();
   }
 
@@ -62,10 +67,18 @@ class NotificationProvider extends ChangeNotifier {
   }
 
   void clear() {
+    _lifecycle?.dispose();
+    _lifecycle = null;
     _user = null;
     _notifications = [];
     _notices = [];
     _readNotices = {};
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle?.dispose();
+    super.dispose();
   }
 }

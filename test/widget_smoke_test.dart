@@ -212,6 +212,27 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('dean: seat change on a split lab asks which part', (tester) async {
+    await start(tester);
+    await login(tester, 'Instructor', 'Dr. MK');
+    await tester.tap(find.text('Dean').last);
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(TextField, 'Type at least 3 letters, e.g. CSE 443');
+    await scrollTo(tester, search);
+    await tester.enterText(search, 'PHY 102');
+    await tester.pumpAndSettle();
+    await scrollTo(tester, find.byTooltip('Change seats').first);
+    await tester.tap(find.byTooltip('Change seats').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Which part of PHY 102.'), findsOneWidget);
+    await tester.tap(find.byType(SimpleDialogOption).last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Change seats of PHY 102.'), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('now has'), findsOneWidget);
+  });
+
   testWidgets('instructor TRINA approves a request', (tester) async {
     await start(tester);
     await login(tester, 'Instructor', 'TRINA');

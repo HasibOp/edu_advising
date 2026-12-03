@@ -70,8 +70,8 @@ class StaffProvider extends ChangeNotifier {
     return result;
   }
 
-  Future<CourseSection> changeSeats(String sectionId, int capacity) async {
-    final result = await _api.changeSeats(_user!, sectionId, capacity);
+  Future<CourseSection> changeSeats(String sectionId, int capacity, {int? partNo}) async {
+    final result = await _api.changeSeats(_user!, sectionId, capacity, partNo: partNo);
     await refresh();
     return result;
   }

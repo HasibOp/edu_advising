@@ -1,6 +1,6 @@
 # EDU Advising: Status and Roadmap
 
-Status as of **28 Oct 2026**. For the team (Anamur, Hasibur, Sumi, Tarin) and
+Status as of **03 Dec 2026**. For the team (Anamur, Hasibur, Sumi, Tarin) and
 for any AI assistant working on this repository.
 
 **Sources of truth, in this order:**
@@ -36,8 +36,8 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (28 Oct 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **71 tests pass**.
-- A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 28 Oct from the merged code. **It has not been installed on a real phone yet.**
+- `flutter analyze`: no issues. `flutter test`: **74 tests pass** (03 Dec 2026).
+- A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 28 Oct is pushed.
 
 ### Pending work, in order
@@ -69,7 +69,7 @@ Facts from the plan (Plan §1, §13):
 
 `android/local.properties` is machine-specific and not in git. On this laptop it must say `sdk.dir=D:\\Android\\Sdk`. If Android Studio moves the SDK again, fix that line.
 
-The other laptop (where Phase 0 was done) had the SDK at `C:\AndroidSdk` and the project on `E:`; the notes in Phase 0 come from there.
+The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` and the SDK at `C:\AndroidSdk` (reinstalled on 03 Dec 2026 with the command-line tools). Build there with `$env:JAVA_HOME = "C:\Program Files\Java\jdk-23"` and `$env:ANDROID_HOME = "C:\AndroidSdk"`; the rest of the build commands are the same.
 
 ### Everyday commands
 
@@ -77,7 +77,7 @@ The other laptop (where Phase 0 was done) had the SDK at `C:\AndroidSdk` and the
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (71 tests)
+flutter test               # must say: All tests passed (74 tests)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -299,15 +299,15 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (66, all passing on 27 Oct 2026)
+### 2.5 Tests (74, all passing on 03 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
-| `test/advising_rules_test.dart` | 14 | Clearance rules, time parsing, clash and exam-clash logic, FAQ matcher, prerequisites, room capacity, grid lanes |
-| `test/advising_flow_test.dart` | 23 | Login, Select all + Confirm, section lock, waitlist (including clashes), drops, Dean bypass, windows, extra requests, seat changes, clash warnings, no credit limit, profile photo |
+| `test/advising_rules_test.dart` | 15 | Clearance rules, time parsing, clash and exam-clash logic, FAQ matcher (keywords match at word starts only), prerequisites, room capacity, grid lanes |
+| `test/advising_flow_test.dart` | 24 | Login, Select all + Confirm, section lock, waitlist (including clashes), drops, Dean bypass, windows, extra requests, seat changes (including one part of a split lab), clash warnings, no credit limit, profile photo |
 | `test/concurrency_test.dart` | 1 | 50 parallel requests, 35 seats, exactly 35 succeed |
 | `test/data_test.dart` | 6 | Offer list, routine, exams, faculty, prerequisites |
-| `test/widget_smoke_test.dart` | 12 | Every role's screens at phone size, the clash alert and its two buttons, split-lab routine, no Drop button, reason required, one-semester PDF, dark-mode inputs |
+| `test/widget_smoke_test.dart` | 13 | Every role's screens at phone size, the clash alert and its two buttons, split-lab routine, split-lab seat change (part picker), no Drop button, reason required, one-semester PDF, dark-mode inputs |
 | `test/layout_test.dart` | 15 | Every role's screens at 360x740, 320x568 and 360x740 with 1.3x font; fails on any overflow |
 
 Plan §19 checklist:
@@ -409,7 +409,7 @@ Work in the plan's order:
 | 4.4 | Students, clearance, transcript, finance | `fetchStudent(s)`, `updateContact`, `fetchTranscript`, `fetchFinance`, `setClearance` | §3, §10.2, §10.8-10.9 | Clearance rules as in Plan §3 |
 | 4.5 | **Advising core**: one transaction; validation order clearance, window, lock, prerequisite, seat; then class-time and exam-day clashes, which throw `ConflictException` unless `acceptConflicts` is true; **no credit limit**; enrollment ID `{studentId}_{sectionId}`; place the student in the first part of a split lab that has a seat | `fetchSections`, `fetchEnrollments`, `enrollSelected` | §5, §6, §10.5-10.6 | **Concurrency test on Firestore: 50 requests, 35 seats (largest legal room), exactly 35** |
 | 4.6 | Waitlist ordered by server timestamp; promotion inside the drop transaction, **accepting clashes**; `joinWaitlist` warns on clashes | `fetchWaitlist`, `fetchSectionWaitlist`, `joinWaitlist`, `leaveWaitlist` | §6, §10.7 | First in line is enrolled when a seat frees |
-| 4.7 | Faculty and Dean tools; Dean bypass written to the audit log; staff advising checks the windows | `staffAdvise`, `staffDrop`, `changeSeats`, `fetchSectionEnrollments` | §2, §11 | Permission matrix (Plan §15) holds |
+| 4.7 | Faculty and Dean tools; Dean bypass written to the audit log; staff advising checks the windows; `changeSeats` takes an optional `partNo` (one part of a split lab, null = first part) | `staffAdvise`, `staffDrop`, `changeSeats`, `fetchSectionEnrollments` | §2, §11 | Permission matrix (Plan §15) holds |
 | 4.8 | Extra-course requests, one per course (doc ID `{studentId}_{courseCode}_{kind}`); approval needs the Extra window, rejecting does not; creating a request warns on clashes, approving does not | `createExtraRequest`, `withdrawExtraRequest`, `decideExtraRequest`, `fetchMyRequests`, `fetchRequestsFor` | §4, §10.11 | Withdraw only while Pending |
 | 4.9 | Windows and the Administrator's course tools | `fetchWindows`, `updateWindows`, `saveCourse`, `deleteCourse`, `addSectionGroup`, `deleteSectionGroup` | §10.12 | Closing a window blocks actions immediately |
 | 4.10 | Notices and push notifications (FCM) | `fetchNotices`, `saveNotice`, `deleteNotice`, `fetchReadNoticeIds`, `markNoticeRead`, `fetchNotifications`, `markNotificationsRead` | §10.15, §11 triggers | Push on new notice, request decided, waitlist promotion |
@@ -450,10 +450,7 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 
 ## Known minor issues (not fixed, low priority)
 
-- The course and notice forms in the Administrator screens do not block a double tap on Save.
-- Notifications refresh at login and after certain actions, not continuously.
-- The FAQ bot matches keywords inside words (for example "pay" inside "payment"); fine for the demo.
-- A seat change on a split lab changes the first part only.
+- Notifications reload at login, on Home pull-to-refresh, when the bell or the Notice board opens, and when the app returns to the foreground; not live while a screen stays open. Live updates come with Firestore streams / FCM (Phase 4).
 - `kPrereq` has no entry for courses the offer list never uses (for example CSE 445, CSE 227).
 
 ## Change log
@@ -475,6 +472,15 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 - PDF on the 5 remaining list screens: Notice board, Faculty directory, Requests, FAQ, Prerequisite checker.
 - New tests: 66 -> 71 (photo, no Drop button, reason required, one-semester PDF, dark-mode inputs).
 - Rebuilt the APK. Not yet run on a device.
+
+**03 Dec 2026** (`E:\edu_advising`): fixed the frontend items from "Known minor issues":
+- Administrator notice, FAQ and course forms: Save is disabled while saving ("Saving..."), so a double tap cannot save twice.
+- FAQ bot: keywords match only at the start of a word ("pay" still matches "payment"; "day" no longer matches "today", "full" no longer matches "helpful").
+- Split labs: a seat change asks which part (for example PHY 102.1 or PHY 102.11) and changes only that part; `ApiService.changeSeats` has a new optional `partNo`. The audit log names the part.
+- Notifications also reload when the Notice board opens and when the app returns to the foreground.
+- New tests: 71 -> 74.
+- Installed the Android SDK on this laptop at `C:\AndroidSdk` (command-line tools, platform-tools, Android 36, build-tools 36.0.0, NDK 28.2.13676358); builds use `C:\Program Files\Java\jdk-23`.
+- Rebuilt `dist/EDU-Advising.apk` (universal, Android 7.0+, 60 MB). Not yet run on a device.
 
 ## Rules for AI assistants on this repository
 

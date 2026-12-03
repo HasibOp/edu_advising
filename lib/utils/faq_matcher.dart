@@ -20,11 +20,18 @@ class FaqMatcher {
       .where((w) => w.length > 1 && !_stopWords.contains(w))
       .toList();
 
+  /// A keyword counts only where a word starts: "pay" matches "payment",
+  /// but "day" does not match "today" and "full" does not match "helpful".
+  static bool hasKeyword(String question, String keyword) {
+    final k = keyword.trim().toLowerCase();
+    if (k.isEmpty) return false;
+    return RegExp('(?<![a-z0-9])${RegExp.escape(k)}').hasMatch(question.toLowerCase());
+  }
+
   static int score(Faq faq, String question) {
-    final q = question.toLowerCase();
     var score = 0;
     for (final k in faq.keywords) {
-      if (q.contains(k.toLowerCase())) score += k.contains(' ') ? 4 : 3;
+      if (hasKeyword(question, k)) score += k.contains(' ') ? 4 : 3;
     }
     final faqWords = _words('${faq.question} ${faq.category}').toSet();
     for (final w in _words(question)) {

@@ -135,6 +135,20 @@ void main() {
     expect(FaqMatcher.bestMatch(faqs, 'what is the cafeteria menu'), isNull);
   });
 
+  test('FAQ keywords match only at the start of a word', () {
+    expect(FaqMatcher.hasKeyword('when is my payment due', 'pay'), isTrue);
+    expect(FaqMatcher.hasKeyword('how many seats are left', 'seat'), isTrue);
+    expect(FaqMatcher.hasKeyword('is the office open today', 'day'), isFalse);
+    expect(FaqMatcher.hasKeyword('that was helpful', 'full'), isFalse);
+    expect(FaqMatcher.hasKeyword('is it unlimited', 'limit'), isFalse);
+    expect(FaqMatcher.hasKeyword('I want to change section now', 'change section'), isTrue);
+    const faqs = [
+      Faq(id: '1', question: 'The section is full. What now?', answer: 'Join the waitlist.',
+          category: 'Advising', keywords: ['full', 'waitlist']),
+    ];
+    expect(FaqMatcher.bestMatch(faqs, 'thanks, that was helpful'), isNull);
+  });
+
   test('overlapping classes share a day column; others keep the full width', () {
     final a = slot('Sunday', '9.30-11.30');
     final b = slot('Sunday', '10.00-12.00');
