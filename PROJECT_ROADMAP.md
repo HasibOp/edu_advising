@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **119 tests pass**, 8 skipped until backend step B6 (04 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **137 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (119 tests, 8 skipped until B6)
+flutter test               # must say: All tests passed (137 tests, 1 skipped)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,7 +315,7 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (119 passing, 8 skipped until B6, on 04 Dec 2026)
+### 2.5 Tests (137 passing, 1 skipped, on 04 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
@@ -510,7 +510,7 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [x] `main.dart` uses `FirebaseApiService` by default, `MockApiService` for the offline switch.
 - [x] Starter `firestore.rules` deployed to `edu-advising` (`firebase.json` now points to `firestore.rules` and `firestore.indexes.json`): reads only for signed-in logins with an active `users/{uid}` document; every write closed. Checked live: a seeded student reads (200) but cannot write (403); a bare login made with the public key and an unauthenticated request get 403.
 - [x] Tests: `test/firebase_login_test.dart` (9 tests with `firebase_auth_mocks` and `fake_cloud_firestore`: email mapping, right role, Dean, wrong role, disabled, no profile, wrong password, empty fields, session restore and logout, long-press switch). All 83 tests pass; `flutter analyze` clean.
-- [ ] Phone check (Hasibur): install `dist/EDU-Advising-B3-test.apk`; sign in as `233000001`, `TRINA`, `Dr. MK` and `admin` with the demo password; a wrong password and a wrong role are refused; close and reopen the app (still signed in); log out; long-press the logo (Offline demo works without internet). Since B4 the screens show the Firestore data; actions that change advising data show "not ready yet" until B5-B6.
+- [ ] Phone check (Hasibur): install `dist/EDU-Advising-B3-test.apk`; sign in as `233000001`, `TRINA`, `Dr. MK` and `admin` with the demo password; a wrong password and a wrong role are refused; close and reopen the app (still signed in); log out; long-press the logo (Offline demo works without internet). Since B6 every screen and action of the plan works on Firebase.
 - Done when: the phone check passes.
 
 #### B4. Read data from Firestore — **DONE (04 Dec 2026)**, phone check pending
@@ -541,14 +541,17 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - Note: the fake Firestore used by the Dart tests runs transactions one after another, so the 50-parallel-enrolment test is done on the Firestore emulator in B9.
 - Done when: the two-phone check passes.
 
-#### B6. Requests, clearance, windows, admin tools, notices, FAQ (target 08 Dec)
-- [ ] Extra-course requests: create (window open, reason required, one per course and kind, clash warning), withdraw (only while Pending), decide (approve needs the Extra window and enrols as `EXTRA` in a transaction; reject always allowed; faculty only for own courses, Dean any); notifications to the student and to the course's faculty.
-- [ ] `setClearance` (Give, Revoke, Special) with audit entries; clearance recalculated from dues / paid / required amount with `ClearanceRules.evaluate`.
-- [ ] `updateWindows` with the date-order check and audit entries.
-- [ ] Course tools: `saveCourse`, `deleteCourse`, `addSectionGroup`, `deleteSectionGroup` (refuse when students are enrolled), audit entries.
-- [ ] Notices CRUD (`saveNotice`, `deleteNotice`, read marks) and FAQ CRUD (`saveFaq`, `deleteFaq`); the keyword bot reads FAQs from Firestore.
-- [ ] Audit log: every action of Plan §10.17 writes one entry in the same transaction or batch.
-- Done when: every Instructor, Dean and Administrator action of the phone test script (§3.1) works on Firebase and shows in the audit log.
+#### B6. Requests, clearance, windows, admin tools, notices, FAQ — **DONE (04 Dec 2026)**, phone check pending
+- [x] Extra-course requests as transactions (same checks and messages as the offline demo): create (extra window open, clearance, one per course and kind unless withdrawn, Add: not own semester, not taken, a free seat, clash warning; Drop: only an extra course); the request stores the section's `facultyShorts`; notifications to the Dean and the section's faculty. Withdraw only while Pending. Decide: faculty only for their own sections, the Dean any; approve needs the extra window (reject always allowed); approving an Add enrols as `extra` in the same transaction; approving a Drop drops the course, frees the seat and promotes the waitlist; notification to the student; audit entries.
+- [x] `setClearance` (Give, Revoke, Special): student fields, audit entry and notification in one batch.
+- [x] `updateWindows`: dates stored as Firestore timestamps; an audit entry only when something changed ("Regular advising closed; Dates changed"). The date-order check stays in the Administrator screen, as in the offline demo.
+- [x] Course tools: `saveCourse` (new course: one section per existing group, with room capacity, teachers and prerequisites from the catalog; edit: title and credits in every section), `deleteCourse`, `addSectionGroup`, `deleteSectionGroup` (refused while a student is enrolled; waitlist entries of deleted sections are removed); each with its audit entry in the same batch.
+- [x] Notices CRUD (`saveNotice` new or edit, editing keeps the posting time; `deleteNotice`) and FAQ CRUD (`saveFaq`, `deleteFaq`; new FAQs are listed after the 14 seeded ones); the FAQ bot reads them through `fetchFaqs`.
+- [x] Audit log: every action of the plan writes its entry in the same transaction or batch, with the server time.
+- [x] Rules deployed: requests (the student creates and withdraws only their own, only while allowed; faculty and the Dean only decide a pending one, changing only the decision fields), windows / notices / FAQs (Administrator only), clearance (Administrator, only the three clearance fields), sections (Administrator: create, delete, title and credits; never the seat counters), notifications (a student only "New extra course request"). Checked live on 04 Dec (27 checks, then the database was reseeded): the student's request with its notifications, withdraw, send again, TRINA's rejection, and every Administrator tool go through; another student's request, approving one's own request, sending twice while pending, deciding twice, faculty changing windows / notices / sections, a student giving themselves clearance, special consideration or lower dues, the Administrator changing a CGPA or a seat counter, an audit entry in someone else's name and editing the audit log are all refused.
+- [x] Tests: the 7 acceptance tests that waited for B6 now run on both backends (all of `advising_flow_test.dart` except the online login: 47 tests). They now wait for every expected error (`await expectLater`), which found a timing gap in the old tests. New `test/firebase_admin_test.dart` (11 tests): what requests, clearance, windows, course tools, notices and FAQs store and log. 137 tests pass; `flutter analyze` clean.
+- [ ] Phone check (Hasibur): run the Instructor, Dean and Administrator parts of the phone test script (§3.1) with `dist/EDU-Advising-B6-test.apk`; every action shows in the audit log.
+- Done when: the phone check passes.
 
 #### B7. New features: Accounts screen, special consideration, payments (target 09 Dec)
 - [ ] New `ApiService` methods (also in `MockApiService`, with tests): `createStudent`, `updateStudent`, `deleteStudent`, `createFaculty`, `updateFaculty`, `deleteFaculty`, `fetchFaculty`, `updateFinance`, `addPayment`, `deletePayment`, `applySpecialConsideration`, `withdrawSpecialRequest`, `fetchSpecialRequests`, `decideSpecialRequest`.

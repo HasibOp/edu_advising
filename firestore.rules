@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // EDU Advising - Firestore Security Rules.
-// Steps B3-B5: only real app accounts may read; writes are open only where listed below.
+// Steps B3-B6: only real app accounts may read; writes are open only where listed below.
 // Anyone can create a bare login with the app's public key, but only the seed
 // script and the Administrator create users/{uid} documents, so a bare login
 // gets nothing. Each later step opens exactly the writes it needs; the full
@@ -37,6 +37,10 @@ service cloud.firestore {
       return isMember() && profile().role == 'instructor';
     }
 
+    function isAdmin() {
+      return isMember() && profile().role == 'admin';
+    }
+
     function changedOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
@@ -56,12 +60,18 @@ service cloud.firestore {
         && (!('photoUrl' in request.resource.data) || request.resource.data.photoUrl.size() < 420000);
       allow update: if (isStaff() || (isStudent() && me() == studentId))
         && changedOnly(['activeEnrollments', 'lockedGroup']);
+      // B6: the Administrator gives, revokes or sets special clearance.
+      allow update: if isAdmin()
+        && changedOnly(['clearanceStatus', 'clearanceType', 'specialConsideration']);
     }
 
     // B5: seat counters (students when enrolling; faculty and the Dean also the capacity).
     // B9 adds the full checks (a seat only together with an enrolment, never above capacity).
     match /sections/{sectionId} {
       allow update: if (isStudent() || isStaff()) && changedOnly(['parts']);
+      // B6: course tools (add or rename a course, open or close a section).
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() && changedOnly(['title', 'credits']);
     }
 
     // B5: enrolment IDs are {studentId}_{sectionId}, so a double tap cannot enrol twice.
@@ -81,7 +91,41 @@ service cloud.firestore {
         && request.resource.data.studentId == me()
         && entryId == me() + '_' + request.resource.data.sectionId
         && request.resource.data.createdAt == request.time;
-      allow delete: if isStaff() || (isStudent() && entryId.split('_')[0] == me());
+      allow delete: if isStaff() || isAdmin() || (isStudent() && entryId.split('_')[0] == me());
+    }
+
+    // B6: extra-course requests, ID {studentId}_{course}_{ADD|DROP}. The student
+    // sends and withdraws (while pending); faculty and the Dean decide.
+    match /extraRequests/{requestId} {
+      allow create, update: if isStudent()
+        && request.resource.data.studentId == me()
+        && requestId.split('_')[0] == me()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && (resource == null || resource.data.status == 'withdrawn' || resource.data.status == 'rejected'
+            || resource.data.status == 'approved' || resource.data.status == 'enrolled');
+      allow update: if isStudent()
+        && resource.data.studentId == me()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'withdrawn'
+        && changedOnly(['status', 'decidedAt']);
+      allow update: if isStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected', 'enrolled']
+        && changedOnly(['status', 'decidedBy', 'facultyComment', 'decidedAt']);
+    }
+
+    // B6: advising windows (Administrator only).
+    match /settings/{name} {
+      allow write: if isAdmin();
+    }
+
+    // B6: notices and FAQs (Administrator only: create, edit, delete).
+    match /notices/{noticeId} {
+      allow write: if isAdmin();
+    }
+    match /faqs/{faqId} {
+      allow write: if isAdmin();
     }
 
     // B5: audit entries are written by the person who acted, with the server time;
@@ -103,8 +147,10 @@ service cloud.firestore {
 
     // B4: each user may only mark their own notifications as read.
     // B5: faculty and the Dean notify students (added, dropped, waitlist seat).
+    // B6: the Administrator (clearance); a student only tells faculty about a new request.
     match /notifications/{id} {
-      allow create: if isStaff()
+      allow create: if (isStaff() || isAdmin()
+          || (isStudent() && request.resource.data.title == 'New extra course request'))
         && request.resource.data.read == false
         && request.resource.data.createdAt == request.time;
       allow update: if isMember()

@@ -158,9 +158,16 @@ class AdvisingTransaction {
     final short = actor.shortName;
     if (short == null) return false;
     final key = Catalog.facultyKey(short);
-    final teachers = List<String>.from(_sectionData[sectionId]?['facultyShorts'] as List? ?? const []);
-    return teachers.any((f) => Catalog.facultyKey(f) == key);
+    return teachersOf(sectionId).any((f) => Catalog.facultyKey(f) == key);
   }
+
+  /// Short forms of the faculty who teach a section (empty: the Dean manages it).
+  List<String> teachersOf(String sectionId) =>
+      List<String>.from(_sectionData[sectionId]?['facultyShorts'] as List? ?? const []);
+
+  /// Reads any document inside the transaction (null when it does not exist).
+  Future<Map<String, dynamic>?> read(DocumentReference<Map<String, dynamic>> ref) async =>
+      (await _tx.get(ref)).data();
 
   /// Room capacity of one part, from the section document (else the catalog).
   int roomCapacity(String sectionId, int partNo) {

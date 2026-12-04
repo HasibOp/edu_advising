@@ -15,6 +15,7 @@ import 'advising_transaction.dart';
 import 'api_service.dart';
 import 'catalog.dart';
 import 'firestore_json.dart';
+import '../utils/app_config.dart';
 
 /// The online backend: Firebase Auth checks passwords, Cloud Firestore stores
 /// the data (Spark plan, no server code). Every check also runs again in the
@@ -701,33 +702,329 @@ class FirebaseApiService implements ApiService {
   Future<void> leaveWaitlist(String entryId) =>
       _guard(() => _col('waitlist').doc(entryId).delete());
 
-  // ------------------------------------------------- not built yet (B6 - B7)
+  // ------------------------------------- B6: requests, clearance, admin tools
 
-  static Never _notReady(String step) => throw ApiException(
-      'This part of the online version is not ready yet (backend step $step). '
-      'Use offline demo mode for now.');
+  /// Faculty who receive a new request: the Dean and the section's teachers
+  /// who have an account (same as the offline demo).
+  static Set<String> _ownersOf(List<String> teachers) => {
+        AppConfig.deanShortForm,
+        for (final short in teachers)
+          if (Catalog.instance.facultyByShort(short) case final f?) f.shortForm,
+      };
 
   @override
-  Future<ExtraRequest> createExtraRequest(
-          {required String studentId,
-          required String sectionId,
-          required RequestKind kind,
-          required RequestReason reason,
-          String comment = '',
-          bool acceptConflicts = false}) =>
-      _notReady('B6');
+  Future<ExtraRequest> createExtraRequest({
+    required String studentId,
+    required String sectionId,
+    required RequestKind kind,
+    required RequestReason reason,
+    String comment = '',
+    bool acceptConflicts = false,
+  }) =>
+      _advising((t) async {
+        final student = await t.student(studentId);
+        final s = await t.section(sectionId);
+        if (!(await t.windows()).extraOpen) {
+          throw const ApiException('The extra course window is closed.');
+        }
+        if (!student.clearance.canAdvise) {
+          throw const ApiException('Your accounts clearance is Not cleared.');
+        }
+        final id = ExtraRequest.makeId(studentId, s.courseCode, kind);
+        final ref = _col('extraRequests').doc(id);
+        final existing = await t.read(ref);
+        if (existing != null) {
+          final status = RequestStatus.values.byName(existing['status'] as String);
+          if (status.blocksNewRequest) {
+            throw ApiException('You already sent a ${kind.label.toLowerCase()} request for '
+                '${s.courseCode} (${status.label}).');
+          }
+        }
+        final enrolled = student.active.values.where((a) => a['courseCode'] == s.courseCode);
+        if (kind == RequestKind.add) {
+          if (s.semesterNo == student.semesterNo) {
+            throw const ApiException('Use regular advising for courses of your own semester.');
+          }
+          if (enrolled.isNotEmpty) throw ApiException('${s.courseCode} is already in your courses.');
+          if (s.isFull) throw ApiException('${s.label} has no vacant seat.');
+          if (!acceptConflicts) {
+            final conflicts = AdvisingRules.conflicts(active: student.activeCourses, adding: [s]);
+            if (conflicts.isNotEmpty) throw ConflictException(conflicts);
+          }
+        } else if (!enrolled.any((a) => a['type'] == EnrollmentType.extra.name)) {
+          throw const ApiException('You can only request to drop an extra course.');
+        }
+        final request = ExtraRequest(
+          id: id,
+          studentId: studentId,
+          studentName: student.name,
+          sectionId: s.id,
+          sectionLabel: s.label,
+          courseCode: s.courseCode,
+          title: s.title,
+          semesterNo: s.semesterNo,
+          kind: kind,
+          reason: reason,
+          comment: comment.trim(),
+          status: RequestStatus.pending,
+          createdAt: t.now,
+        );
+        final teachers = t.teachersOf(s.id);
+        t.write((tx) => tx.set(ref, {
+              ...request.toJson(),
+              'createdAt': FieldValue.serverTimestamp(),
+              // Faculty find the requests of their sections with this list.
+              'facultyShorts': teachers,
+            }));
+        t.log(student.asUser, AuditAction.requestCreated, id,
+            '${kind.label} request for ${s.label} (${reason.label})');
+        for (final owner in _ownersOf(teachers)) {
+          t.notify(owner, 'New extra course request',
+              '${student.name} ($studentId) requested to ${kind.label.toLowerCase()} ${s.label}.');
+        }
+        return request;
+      });
+
   @override
-  Future<ExtraRequest> withdrawExtraRequest(String requestId) => _notReady('B6');
+  Future<ExtraRequest> withdrawExtraRequest(String requestId) => _advising((t) async {
+        final ref = _col('extraRequests').doc(requestId);
+        final data = await t.read(ref);
+        if (data == null) throw const ApiException('Request not found.');
+        final r = ExtraRequest.fromJson(_plain(data, requestId));
+        if (!r.isPending) {
+          throw ApiException(
+              'Only pending requests can be withdrawn (this one is ${r.status.label}).');
+        }
+        final updated = r.copyWith(status: RequestStatus.withdrawn, decidedAt: t.now);
+        t.write((tx) => tx.update(ref, {
+              'status': RequestStatus.withdrawn.name,
+              'decidedAt': FieldValue.serverTimestamp(),
+            }));
+        t.log(AppUser(id: r.studentId, role: UserRole.student, name: r.studentName),
+            AuditAction.requestWithdrawn, requestId,
+            'Withdrew ${r.kind.label.toLowerCase()} request for ${r.sectionLabel}');
+        return updated;
+      });
+
   @override
   Future<ExtraRequest> decideExtraRequest(
           AppUser actor, String requestId, bool approve, String comment) =>
-      _notReady('B6');
+      _guard(() async {
+        // Approving a drop frees a seat: find the waiting students first.
+        final found = (await _col('extraRequests').doc(requestId).get()).data();
+        var waiting = const <String>[];
+        String? dropSection;
+        if (approve && found != null && found['kind'] == RequestKind.drop.name) {
+          final student = (await _col('students').doc(found['studentId'] as String).get()).data();
+          final active = Map<String, dynamic>.from(student?['activeEnrollments'] as Map? ?? {});
+          dropSection = active.entries
+              .where((e) => (e.value as Map)['courseCode'] == found['courseCode'])
+              .map((e) => e.key)
+              .firstOrNull;
+          if (dropSection != null) waiting = await _queueIds(dropSection);
+        }
+        return _advising((t) async {
+          final ref = _col('extraRequests').doc(requestId);
+          final data = await t.read(ref);
+          if (data == null) throw const ApiException('Request not found.');
+          final r = ExtraRequest.fromJson(_plain(data, requestId));
+          if (!r.isPending) throw ApiException('This request is already ${r.status.label}.');
+          final s = await t.section(r.sectionId);
+          if (!t.owns(actor, s.id)) throw ApiException('${s.label} is not your course.');
+          if (approve && !(await t.windows()).extraOpen) {
+            throw const ApiException('The extra course window is closed. You can still reject.');
+          }
+
+          var status = RequestStatus.rejected;
+          if (approve) {
+            final student = await t.student(r.studentId);
+            if (r.kind == RequestKind.add) {
+              t.enrol(student, [s], by: actor.id, checkLock: false, acceptConflicts: true);
+              status = RequestStatus.enrolled;
+            } else {
+              final sectionId = student.active.entries
+                  .where((e) => e.value['courseCode'] == r.courseCode)
+                  .map((e) => e.key)
+                  .firstOrNull;
+              if (sectionId != null) {
+                final e = await t.enrollment(Enrollment.makeId(r.studentId, sectionId));
+                if (e != null && e.isActive) {
+                  await t.section(sectionId);
+                  final queue =
+                      sectionId == dropSection ? await t.queue(waiting) : const <QueuedStudent>[];
+                  t.drop(e, student, actor.id);
+                  t.promote(sectionId, queue);
+                }
+              }
+              status = RequestStatus.approved;
+            }
+          }
+          final note = comment.trim().isEmpty ? null : comment.trim();
+          final updated = r.copyWith(
+              status: status, decidedBy: actor.name, facultyComment: note, decidedAt: t.now);
+          t.write((tx) => tx.update(ref, {
+                'status': status.name,
+                'decidedBy': actor.name,
+                'facultyComment': note,
+                'decidedAt': FieldValue.serverTimestamp(),
+              }));
+          t.log(actor, approve ? AuditAction.requestApproved : AuditAction.requestRejected,
+              requestId,
+              '${approve ? 'Approved' : 'Rejected'} ${r.kind.label.toLowerCase()} '
+              '${r.sectionLabel} for ${r.studentId}');
+          t.notify(
+            r.studentId,
+            'Extra course request ${approve ? 'approved' : 'rejected'}',
+            '${r.sectionLabel} (${r.kind.label}): ${status.label}'
+                '${note == null ? '' : ' - $note'}',
+          );
+          return updated;
+        });
+      });
+
+  // Administrator tools. Each change and its audit entry are written together
+  // in one batch (all or nothing).
+
+  static void _requireAdmin(AppUser actor) {
+    if (!actor.isAdmin) throw const ApiException('Only the Administrator can do this.');
+  }
+
+  Map<String, dynamic> _auditJson(AppUser actor, AuditAction action, String target,
+          String details) =>
+      {
+        'actorId': actor.id,
+        'actorRole': actor.roleLabel,
+        'action': action.code,
+        'targetId': target,
+        'details': details,
+        'bypassedClearance': false,
+        'timestamp': FieldValue.serverTimestamp(),
+      };
+
+  void _audit(WriteBatch batch, AppUser actor, AuditAction action, String target, String details) =>
+      batch.set(_col('auditLogs').doc(), _auditJson(actor, action, target, details));
+
+  void _notifyIn(WriteBatch batch, String userId, String title, String body) =>
+      batch.set(_col('notifications').doc(), {
+        'userId': userId,
+        'title': title,
+        'body': body,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
   @override
   Future<Student> setClearance(AppUser actor, String studentId, ClearanceAction action) =>
-      _notReady('B6');
+      _guard(() async {
+        _requireAdmin(actor);
+        final s = await fetchStudent(studentId);
+        final (status, logAction) = switch (action) {
+          ClearanceAction.give => (ClearanceStatus.cleared, AuditAction.clearanceGiven),
+          ClearanceAction.revoke => (ClearanceStatus.notCleared, AuditAction.clearanceRevoked),
+          ClearanceAction.special => (ClearanceStatus.special, AuditAction.clearanceSpecial),
+        };
+        final batch = _db.batch();
+        batch.update(_col('students').doc(studentId), {
+          'clearanceStatus': status.name,
+          'clearanceType': ClearanceType.adminOverride.name,
+          if (action == ClearanceAction.special) 'specialConsideration': true,
+        });
+        _audit(batch, actor, logAction, studentId, '${s.clearanceStatus.label} -> ${status.label}');
+        _notifyIn(batch, studentId, 'Accounts clearance updated',
+            'Your clearance is now: ${status.label}. ${status.remark}');
+        await batch.commit();
+        return fetchStudent(studentId);
+      });
+
   @override
   Future<AdvisingWindows> updateWindows(AppUser actor, AdvisingWindows windows) =>
-      _notReady('B6');
+      _guard(() async {
+        _requireAdmin(actor);
+        final old = await fetchWindows();
+        final changes = <String>[
+          if (windows.regularOpen != old.regularOpen)
+            'Regular advising ${windows.regularOpen ? 'opened' : 'closed'}',
+          if (windows.extraOpen != old.extraOpen)
+            'Extra course window ${windows.extraOpen ? 'opened' : 'closed'}',
+          if (windows.opensAt != old.opensAt || windows.closesAt != old.closesAt) 'Dates changed',
+        ];
+        Timestamp? stamp(DateTime? d) => d == null ? null : Timestamp.fromDate(d);
+        final batch = _db.batch();
+        batch.set(_col('settings').doc('windows'), {
+          'regularOpen': windows.regularOpen,
+          'extraOpen': windows.extraOpen,
+          'opensAt': stamp(windows.opensAt),
+          'closesAt': stamp(windows.closesAt),
+        });
+        if (changes.isNotEmpty) {
+          _audit(batch, actor, AuditAction.windowChange, 'settings/windows', changes.join('; '));
+        }
+        await batch.commit();
+        return windows;
+      });
+
+  /// The section documents of one semester.
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _semesterSections(int semesterNo) async =>
+      (await _col('sections').where('semesterNo', isEqualTo: semesterNo).get()).docs;
+
+  static List<int> _groupNumbers(Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs) =>
+      ({for (final d in docs) (d['groupNo'] as num).toInt()}.toList()..sort());
+
+  /// A new section document with one part (the part number is the group number).
+  Map<String, dynamic> _newSection(
+          String code, String title, double credits, int semesterNo, int groupNo, int capacity) =>
+      {
+        'id': CourseSection.makeId(code, semesterNo, groupNo),
+        'courseCode': code,
+        'title': title,
+        'credits': credits,
+        'semesterNo': semesterNo,
+        'groupNo': groupNo,
+        'partOrder': [groupNo],
+        'parts': {
+          '$groupNo': {
+            'capacity': capacity,
+            'enrolled': 0,
+            'roomCapacity': Catalog.instance.roomCapacity(code, groupNo),
+          },
+        },
+        'facultyShorts': Catalog.instance.facultyFor(code, groupNo),
+        'prereqs': Catalog.instance.prerequisitesOf(code),
+      };
+
+  /// True when one of these sections still has an enrolled student.
+  Future<bool> _hasStudents(Set<String> sectionIds) async {
+    final ids = sectionIds.toList();
+    for (var i = 0; i < ids.length; i += 30) {
+      final snap = await _col('enrollments')
+          .where('sectionId', whereIn: ids.sublist(i, (i + 30).clamp(0, ids.length)))
+          .where('status', isEqualTo: EnrollmentStatus.enrolled.name)
+          .limit(1)
+          .get();
+      if (snap.docs.isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  /// Deletes sections and their waitlist entries, with one audit entry.
+  Future<void> _deleteSections(Set<String> ids, AppUser actor, String target, String details) async {
+    final batch = _db.batch();
+    for (final id in ids) {
+      batch.delete(_col('sections').doc(id));
+    }
+    final list = ids.toList();
+    for (var i = 0; i < list.length; i += 30) {
+      final waiting = await _col('waitlist')
+          .where('sectionId', whereIn: list.sublist(i, (i + 30).clamp(0, list.length)))
+          .get();
+      for (final w in waiting.docs) {
+        batch.delete(w.reference);
+      }
+    }
+    _audit(batch, actor, AuditAction.courseChange, target, details);
+    await batch.commit();
+  }
+
   @override
   Future<void> saveCourse(AppUser actor,
           {required String code,
@@ -736,20 +1033,161 @@ class FirebaseApiService implements ApiService {
           required int semesterNo,
           required bool isNew,
           int capacity = 30}) =>
-      _notReady('B6');
+      _guard(() async {
+        _requireAdmin(actor);
+        final normalized = code.trim().toUpperCase().replaceAllMapped(
+            RegExp(r'^([A-Z]+)\s*(\d+)$'), (m) => '${m[1]} ${m[2]}');
+        if (!RegExp(r'^[A-Z]{2,5} \d{3}$').hasMatch(normalized)) {
+          throw const ApiException('Course code must look like "CSE 499".');
+        }
+        if (title.trim().isEmpty) throw const ApiException('Enter a course title.');
+        if (credits <= 0 || credits > 6) {
+          throw const ApiException('Credits must be between 0.5 and 6.');
+        }
+        final semester = await _semesterSections(semesterNo);
+        final existing = semester.where((d) => d['courseCode'] == normalized).toList();
+        final batch = _db.batch();
+        if (isNew) {
+          if (existing.isNotEmpty) {
+            throw ApiException('$normalized already exists in Semester $semesterNo.');
+          }
+          if (capacity < 1) throw const ApiException('Capacity must be at least 1.');
+          final groups = _groupNumbers(semester);
+          for (final g in groups.isEmpty ? [1] : groups) {
+            final doc = _newSection(normalized, title.trim(), credits, semesterNo, g, capacity);
+            batch.set(_col('sections').doc(doc['id'] as String), doc);
+          }
+          _audit(batch, actor, AuditAction.courseChange, normalized,
+              'Added $normalized to Semester $semesterNo');
+        } else {
+          for (final d in existing) {
+            batch.update(d.reference, {'title': title.trim(), 'credits': credits});
+          }
+          _audit(batch, actor, AuditAction.courseChange, normalized,
+              'Updated $normalized: $title, $credits cr');
+        }
+        await batch.commit();
+      });
+
   @override
-  Future<void> deleteCourse(AppUser actor, String code, int semesterNo) => _notReady('B6');
+  Future<void> deleteCourse(AppUser actor, String code, int semesterNo) => _guard(() async {
+        _requireAdmin(actor);
+        final ids = {
+          for (final d in await _semesterSections(semesterNo))
+            if (d['courseCode'] == code) d.id,
+        };
+        if (await _hasStudents(ids)) {
+          throw ApiException('$code has enrolled students. Drop them first.');
+        }
+        await _deleteSections(ids, actor, code, 'Deleted $code from Semester $semesterNo');
+      });
+
   @override
-  Future<void> addSectionGroup(AppUser actor, int semesterNo, int capacity) => _notReady('B6');
+  Future<void> addSectionGroup(AppUser actor, int semesterNo, int capacity) => _guard(() async {
+        _requireAdmin(actor);
+        if (capacity < 1) throw const ApiException('Capacity must be at least 1.');
+        final semester = await _semesterSections(semesterNo);
+        final groups = _groupNumbers(semester);
+        final next = (groups.isEmpty ? 0 : groups.last) + 1;
+        final courses = <String, Map<String, dynamic>>{
+          for (final d in semester) d['courseCode'] as String: d.data(),
+        };
+        if (courses.isEmpty) throw const ApiException('Add a course to this semester first.');
+        final batch = _db.batch();
+        for (final c in courses.values) {
+          final doc = _newSection(c['courseCode'] as String, c['title'] as String,
+              (c['credits'] as num).toDouble(), semesterNo, next, capacity);
+          batch.set(_col('sections').doc(doc['id'] as String), doc);
+        }
+        _audit(batch, actor, AuditAction.courseChange, 'semester-$semesterNo',
+            'Opened Section $next in Semester $semesterNo ($capacity seats per course)');
+        await batch.commit();
+      });
+
   @override
   Future<void> deleteSectionGroup(AppUser actor, int semesterNo, int groupNo) =>
-      _notReady('B6');
+      _guard(() async {
+        _requireAdmin(actor);
+        final ids = {
+          for (final d in await _semesterSections(semesterNo))
+            if ((d['groupNo'] as num).toInt() == groupNo) d.id,
+        };
+        if (await _hasStudents(ids)) {
+          throw ApiException('Section $groupNo has enrolled students. Drop them first.');
+        }
+        await _deleteSections(ids, actor, 'semester-$semesterNo',
+            'Closed Section $groupNo of Semester $semesterNo');
+      });
+
+  // Notices and FAQs (create, read, update, delete: Administrator only).
+
   @override
-  Future<Notice> saveNotice(AppUser actor, Notice notice) => _notReady('B6');
+  Future<Notice> saveNotice(AppUser actor, Notice notice) => _guard(() async {
+        _requireAdmin(actor);
+        if (notice.title.trim().isEmpty || notice.body.trim().isEmpty) {
+          throw const ApiException('A notice needs a title and a message.');
+        }
+        final existing = notice.id.isEmpty ? null : await _col('notices').doc(notice.id).get();
+        final isNew = existing == null || !existing.exists;
+        final ref = isNew ? _col('notices').doc() : existing.reference;
+        final saved = Notice(
+          id: ref.id,
+          title: notice.title.trim(),
+          body: notice.body.trim(),
+          category: notice.category,
+          pinned: notice.pinned,
+          createdAt: isNew ? DateTime.now() : notice.createdAt,
+          createdBy: actor.id,
+        );
+        final batch = _db.batch();
+        final json = saved.toJson()..remove('id');
+        if (isNew) {
+          batch.set(ref, {...json, 'createdAt': FieldValue.serverTimestamp()});
+        } else {
+          batch.update(ref, json..remove('createdAt'));
+        }
+        _audit(batch, actor, AuditAction.noticeChange, saved.id,
+            '${isNew ? 'Posted' : 'Edited'} notice "${saved.title}"');
+        await batch.commit();
+        return saved;
+      });
+
   @override
-  Future<void> deleteNotice(AppUser actor, String noticeId) => _notReady('B6');
+  Future<void> deleteNotice(AppUser actor, String noticeId) => _guard(() async {
+        _requireAdmin(actor);
+        final batch = _db.batch()..delete(_col('notices').doc(noticeId));
+        _audit(batch, actor, AuditAction.noticeChange, noticeId, 'Deleted notice');
+        await batch.commit();
+      });
+
   @override
-  Future<Faq> saveFaq(AppUser actor, Faq faq) => _notReady('B6');
+  Future<Faq> saveFaq(AppUser actor, Faq faq) => _guard(() async {
+        _requireAdmin(actor);
+        if (faq.question.trim().isEmpty || faq.answer.trim().isEmpty) {
+          throw const ApiException('An FAQ needs a question and an answer.');
+        }
+        final existing = faq.id.isEmpty ? null : await _col('faqs').doc(faq.id).get();
+        final isNew = existing == null || !existing.exists;
+        final ref = isNew ? _col('faqs').doc() : existing.reference;
+        final saved = Faq(
+          id: ref.id,
+          question: faq.question.trim(),
+          answer: faq.answer.trim(),
+          category: faq.category,
+          keywords: faq.keywords,
+        );
+        final batch = _db.batch()..set(ref, saved.toJson()..remove('id'));
+        _audit(batch, actor, AuditAction.faqChange, saved.id,
+            '${isNew ? 'Added' : 'Edited'} FAQ "${saved.question}"');
+        await batch.commit();
+        return saved;
+      });
+
   @override
-  Future<void> deleteFaq(AppUser actor, String faqId) => _notReady('B6');
+  Future<void> deleteFaq(AppUser actor, String faqId) => _guard(() async {
+        _requireAdmin(actor);
+        final batch = _db.batch()..delete(_col('faqs').doc(faqId));
+        _audit(batch, actor, AuditAction.faqChange, faqId, 'Deleted FAQ');
+        await batch.commit();
+      });
 }

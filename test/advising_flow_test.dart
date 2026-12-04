@@ -22,12 +22,8 @@ void main() {
   group('online (Firestore)', () => advisingFlow(() => fakeOnlineBackend(), online: true));
 }
 
-/// Online steps not built yet: these tests are skipped for the online version.
-const _b6 = 'needs backend step B6 (requests, clearance, windows)';
-
 void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
   late ApiService api;
-  String? needsB6() => online ? _b6 : null;
   const dean = AppUser(
       id: 'Dr. MK', role: UserRole.instructor, name: 'Dr. MK', isDean: true, shortName: 'Dr. MK');
   const trina =
@@ -44,7 +40,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
 
   test('login checks the role and finds the Dean by short form', () async {
     expect((await api.login('233000001', 'x', UserRole.student)).name, 'Ayesha Siddika');
-    expect(() => api.login('233000001', 'x', UserRole.instructor), throwsA(isA<ApiException>()));
+    await expectLater(api.login('233000001', 'x', UserRole.instructor), throwsA(isA<ApiException>()));
     final mk = await api.login('dr mk', 'x', UserRole.instructor);
     expect(mk.isDean, isTrue);
     expect((await api.login('TRINA', 'x', UserRole.instructor)).isDean, isFalse);
@@ -65,13 +61,13 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     expect(student.advisingDone, isTrue);
 
     final other = await section('CSE 443', 10, 5);
-    expect(() => api.enrollSelected('233000001', [other.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.enrollSelected('233000001', [other.id]), throwsA(isA<ApiException>()));
   });
 
   test('a duplicate tap cannot enrol twice', () async {
     final s = await section('CSE 459', 10, 3);
     await api.enrollSelected('233000001', [s.id]);
-    expect(() => api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
     expect((await api.fetchEnrollments('233000001')).length, 1);
     expect((await section('CSE 459', 10, 3)).enrolled, s.enrolled + 1);
   });
@@ -92,7 +88,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
   test('full section -> join waitlist; a freed seat promotes the first in line', () async {
     final full = await section('CSE 443', 10, 1);
     expect(full.isFull, isTrue);
-    expect(() => api.enrollSelected('233000001', [full.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.enrollSelected('233000001', [full.id]), throwsA(isA<ApiException>()));
 
     final w = await api.joinWaitlist('233000001', full.id);
     expect(w.position, 2);
@@ -109,8 +105,8 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     final e463 = tanvir.firstWhere((e) => e.courseCode == 'CSE 463');
 
     const student = AppUser(id: '233000002', role: UserRole.student, name: 'Tanvir');
-    expect(() => api.staffDrop(student, e443.id), throwsA(isA<ApiException>()));
-    expect(() => api.staffDrop(trina, e443.id), throwsA(isA<ApiException>()));
+    await expectLater(api.staffDrop(student, e443.id), throwsA(isA<ApiException>()));
+    await expectLater(api.staffDrop(trina, e443.id), throwsA(isA<ApiException>()));
 
     await api.staffDrop(trina, e463.id);
     await api.staffDrop(dean, e443.id);
@@ -129,14 +125,14 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
 
   test('not cleared students cannot advise; admin Give clearance fixes it', () async {
     final s = await section('CSE 459', 10, 2);
-    expect(() => api.enrollSelected('233000004', [s.id]), throwsA(isA<ApiException>()));
-    expect(() => api.staffAdvise(trina, '233000004', [s.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.enrollSelected('233000004', [s.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.staffAdvise(trina, '233000004', [s.id]), throwsA(isA<ApiException>()));
 
     final updated = await api.setClearance(admin, '233000004', ClearanceAction.give);
     expect(updated.clearanceStatus, ClearanceStatus.cleared);
     expect(updated.clearanceType, ClearanceType.adminOverride);
     expect(await api.enrollSelected('233000004', [s.id]), hasLength(1));
-  }, skip: needsB6());
+  });
 
   test('Dean advises without clearance and the bypass is logged', () async {
     final s = await section('CSE 459', 10, 2);
@@ -149,7 +145,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
   test('faculty can only add their own courses', () async {
     final mine = await section('CSE 463', 10, 3);
     final notMine = await section('CSE 443', 10, 3);
-    expect(() => api.staffAdvise(trina, '233000001', [notMine.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.staffAdvise(trina, '233000001', [notMine.id]), throwsA(isA<ApiException>()));
     final added = await api.staffAdvise(trina, '233000001', [mine.id]);
     expect(added.single.type, EnrollmentType.regular);
   });
@@ -158,31 +154,31 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     final w = await api.fetchWindows();
     await api.updateWindows(admin, w.copyWith(regularOpen: false, extraOpen: false));
     final s = await section('CSE 459', 10, 3);
-    expect(() => api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
     final other = await section('CSE 321', 9, 2);
-    expect(
-      () => api.createExtraRequest(
+    await expectLater(
+      api.createExtraRequest(
           studentId: '233000001',
           sectionId: other.id,
           kind: RequestKind.add,
           reason: RequestReason.retake),
       throwsA(isA<ApiException>()),
     );
-  }, skip: needsB6());
+  });
 
   test('extra request: one per course, withdraw while pending, approval enrols', () async {
     final s = await section('CSE 225', 5, 6);
     final r = await api.createExtraRequest(
         studentId: '233000006', sectionId: s.id, kind: RequestKind.add, reason: RequestReason.retake);
     expect(r.status, RequestStatus.pending);
-    expect(
-      () => api.createExtraRequest(
+    await expectLater(
+      api.createExtraRequest(
           studentId: '233000006', sectionId: s.id, kind: RequestKind.add, reason: RequestReason.other),
       throwsA(isA<ApiException>()),
     );
 
     await api.withdrawExtraRequest(r.id);
-    expect(() => api.withdrawExtraRequest(r.id), throwsA(isA<ApiException>()));
+    await expectLater(api.withdrawExtraRequest(r.id), throwsA(isA<ApiException>()));
     final again = await api.createExtraRequest(
         studentId: '233000006', sectionId: s.id, kind: RequestKind.add, reason: RequestReason.retake);
 
@@ -192,7 +188,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     final e = (await api.fetchEnrollments('233000006')).single;
     expect(e.type, EnrollmentType.extra);
     expect(e.label, 'CSE 225.6');
-  }, skip: needsB6());
+  });
 
   test('profile photo is saved and can be removed', () async {
     final withPhoto = await api.updatePhoto('233000001', Uint8List.fromList([1, 2, 3]));
@@ -203,11 +199,11 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
 
   test('seat change stays between enrolment and room capacity', () async {
     final s = await section('CSE 463', 10, 3);
-    expect(() => api.changeSeats(trina, s.id, s.parts.first.enrolled - 1),
+    await expectLater(api.changeSeats(trina, s.id, s.parts.first.enrolled - 1),
         throwsA(isA<ApiException>()));
-    expect(() => api.changeSeats(trina, s.id, 500), throwsA(isA<ApiException>()));
+    await expectLater(api.changeSeats(trina, s.id, 500), throwsA(isA<ApiException>()));
     final other = await section('CSE 443', 10, 3);
-    expect(() => api.changeSeats(trina, other.id, 30), throwsA(isA<ApiException>()));
+    await expectLater(api.changeSeats(trina, other.id, 30), throwsA(isA<ApiException>()));
     final changed = await api.changeSeats(trina, s.id, 30);
     expect(changed.capacity, 30);
   });
@@ -222,7 +218,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     final changed = await api.changeSeats(dean, s.id, target, partNo: second.sectionNo);
     expect(changed.parts.first.capacity, first.capacity);
     expect(changed.parts[1].capacity, target);
-    expect(() => api.changeSeats(dean, s.id, 20, partNo: 99), throwsA(isA<ApiException>()));
+    await expectLater(api.changeSeats(dean, s.id, 20, partNo: 99), throwsA(isA<ApiException>()));
     final logs = await api.fetchAuditLogs();
     expect(logs.first.details, contains('PHY 102.${second.sectionNo}'));
   });
@@ -231,9 +227,9 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     final s = await section('CSE 459', 10, 3);
     final updated = await api.setClearance(admin, '233000001', ClearanceAction.revoke);
     expect(updated.clearanceStatus, ClearanceStatus.notCleared);
-    expect(() => api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
-    expect(() => api.staffAdvise(trina, '233000001', [s.id]), throwsA(isA<ApiException>()));
-  }, skip: needsB6());
+    await expectLater(api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
+    await expectLater(api.staffAdvise(trina, '233000001', [s.id]), throwsA(isA<ApiException>()));
+  });
 
   test('staff advising respects the advising windows', () async {
     final w = await api.fetchWindows();
@@ -246,7 +242,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
 
     await api.updateWindows(admin, w.copyWith(regularOpen: true));
     expect(await api.staffAdvise(trina, '233000001', [mine.id]), hasLength(1));
-  }, skip: needsB6());
+  });
 
   test('approving an extra request needs the extra window; rejecting does not', () async {
     final s = await section('CSE 225', 5, 6);
@@ -258,7 +254,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     expect((await api.fetchEnrollments('233000006')), isEmpty);
     final rejected = await api.decideExtraRequest(trina, r.id, false, 'Window closed');
     expect(rejected.status, RequestStatus.rejected);
-  }, skip: needsB6());
+  });
 
   test('there is no credit limit', () async {
     await api.enrollSelected('233000001', [for (final s in await group(10, 3)) s.id]);
@@ -317,7 +313,7 @@ void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
     expect(await api.fetchMyRequests('233000001'), isEmpty);
     final r = await send(accept: true);
     expect(r.status, RequestStatus.pending);
-  }, skip: needsB6());
+  });
 
   test('an exam on the same day is a warning too', () async {
     final hum = (await api.fetchSections(semesterNo: 11)).firstWhere((s) => s.courseCode == 'HUM 203');
