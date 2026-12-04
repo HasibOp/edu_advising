@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -27,7 +28,8 @@ import '../utils/formatters.dart';
 ///
 /// Built step by step (PROJECT_ROADMAP.md, Phase 4): B3 login and session;
 /// B4 reads; B5 advising core (advising_transaction.dart); B6 requests and
-/// admin tools; B7 accounts.
+/// admin tools; B7 accounts; B8 live updates (snapshot listeners).
+
 /// Creates a Firebase Auth login and returns its uid.
 typedef LoginCreator = Future<String> Function(String email, String password);
 
@@ -241,12 +243,20 @@ class FirebaseApiService implements ApiService {
     return Student.fromJson(json);
   }
 
+  Student _existingStudent(DocumentSnapshot<Map<String, dynamic>> doc) {
+    if (!doc.exists) {
+      // A listener started offline with nothing cached sees "missing" first.
+      if (doc.metadata.isFromCache) {
+        throw const ApiException('No internet connection. Check your connection and try again.');
+      }
+      throw ApiException('No student found with ID ${doc.id}.');
+    }
+    return _student(doc);
+  }
+
   @override
-  Future<Student> fetchStudent(String studentId) => _guard(() async {
-        final doc = await _col('students').doc(studentId.trim()).get();
-        if (!doc.exists) throw ApiException('No student found with ID ${studentId.trim()}.');
-        return _student(doc);
-      });
+  Future<Student> fetchStudent(String studentId) =>
+      _guard(() async => _existingStudent(await _col('students').doc(studentId.trim()).get()));
 
   @override
   Future<List<Student>> fetchStudents() => _guard(() async {
@@ -336,28 +346,33 @@ class FirebaseApiService implements ApiService {
     return a.groupNo.compareTo(b.groupNo);
   }
 
+  Query<Map<String, dynamic>> _sectionsQuery(int? semesterNo) => semesterNo == null
+      ? _col('sections')
+      : _col('sections').where('semesterNo', isEqualTo: semesterNo);
+
+  static List<CourseSection> _sectionsOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      [for (final d in snap.docs) _section(d)]..sort(_compareSections);
+
   @override
-  Future<List<CourseSection>> fetchSections({int? semesterNo}) => _guard(() async {
-        Query<Map<String, dynamic>> query = _col('sections');
-        if (semesterNo != null) query = query.where('semesterNo', isEqualTo: semesterNo);
-        final snap = await query.get();
-        return [for (final d in snap.docs) _section(d)]..sort(_compareSections);
-      });
+  Future<List<CourseSection>> fetchSections({int? semesterNo}) =>
+      _guard(() async => _sectionsOf(await _sectionsQuery(semesterNo).get()));
 
   // Enrolments and waitlist
 
   static Enrollment _enrollment(DocumentSnapshot<Map<String, dynamic>> d) =>
       Enrollment.fromJson(_docJson(d));
 
+  Query<Map<String, dynamic>> _enrollmentsQuery(String studentId) => _col('enrollments')
+      .where('studentId', isEqualTo: studentId)
+      .where('status', isEqualTo: EnrollmentStatus.enrolled.name);
+
+  static List<Enrollment> _enrollmentsOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      [for (final d in snap.docs) _enrollment(d)]
+        ..sort((a, b) => a.courseCode.compareTo(b.courseCode));
+
   @override
-  Future<List<Enrollment>> fetchEnrollments(String studentId) => _guard(() async {
-        final snap = await _col('enrollments')
-            .where('studentId', isEqualTo: studentId)
-            .where('status', isEqualTo: EnrollmentStatus.enrolled.name)
-            .get();
-        return [for (final d in snap.docs) _enrollment(d)]
-          ..sort((a, b) => a.courseCode.compareTo(b.courseCode));
-      });
+  Future<List<Enrollment>> fetchEnrollments(String studentId) =>
+      _guard(() async => _enrollmentsOf(await _enrollmentsQuery(studentId).get()));
 
   @override
   Future<List<Enrollment>> fetchSectionEnrollments(String sectionId) => _guard(() async {
@@ -409,32 +424,35 @@ class FirebaseApiService implements ApiService {
       return b.createdAt.compareTo(a.createdAt);
     });
 
-  @override
-  Future<List<ExtraRequest>> fetchMyRequests(String studentId) => _guard(() async {
-        final snap =
-            await _col('extraRequests').where('studentId', isEqualTo: studentId).get();
-        return _sortedRequests([for (final d in snap.docs) ExtraRequest.fromJson(_docJson(d))]);
-      });
+  static List<ExtraRequest> _requestsOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      _sortedRequests([for (final d in snap.docs) ExtraRequest.fromJson(_docJson(d))]);
+
+  Query<Map<String, dynamic>> _myRequestsQuery(String studentId) =>
+      _col('extraRequests').where('studentId', isEqualTo: studentId);
 
   /// Faculty see requests for the sections they teach; the Dean sees all.
+  Query<Map<String, dynamic>> _requestsForQuery(AppUser staff) => staff.isDean
+      ? _col('extraRequests')
+      : _col('extraRequests').where('facultyShorts', arrayContains: staff.shortName ?? staff.id);
+
   @override
-  Future<List<ExtraRequest>> fetchRequestsFor(AppUser staff) => _guard(() async {
-        Query<Map<String, dynamic>> query = _col('extraRequests');
-        if (!staff.isDean) {
-          query = query.where('facultyShorts', arrayContains: staff.shortName ?? staff.id);
-        }
-        final snap = await query.get();
-        return _sortedRequests([for (final d in snap.docs) ExtraRequest.fromJson(_docJson(d))]);
-      });
+  Future<List<ExtraRequest>> fetchMyRequests(String studentId) =>
+      _guard(() async => _requestsOf(await _myRequestsQuery(studentId).get()));
+
+  @override
+  Future<List<ExtraRequest>> fetchRequestsFor(AppUser staff) =>
+      _guard(() async => _requestsOf(await _requestsForQuery(staff).get()));
 
   // Settings, audit log
 
+  DocumentReference<Map<String, dynamic>> get _windowsRef => _col('settings').doc('windows');
+
+  static AdvisingWindows _windowsOf(DocumentSnapshot<Map<String, dynamic>> doc) => doc.exists
+      ? AdvisingWindows.fromJson(_plain(doc.data()!))
+      : const AdvisingWindows(regularOpen: false, extraOpen: false);
+
   @override
-  Future<AdvisingWindows> fetchWindows() => _guard(() async {
-        final doc = await _col('settings').doc('windows').get();
-        if (!doc.exists) return const AdvisingWindows(regularOpen: false, extraOpen: false);
-        return AdvisingWindows.fromJson(_plain(doc.data()!));
-      });
+  Future<AdvisingWindows> fetchWindows() => _guard(() async => _windowsOf(await _windowsRef.get()));
 
   @override
   Future<List<AuditLog>> fetchAuditLogs() => _guard(() async {
@@ -445,15 +463,16 @@ class FirebaseApiService implements ApiService {
 
   // Notices, FAQs, notifications
 
+  static List<Notice> _noticesOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      [for (final d in snap.docs) Notice.fromJson(_docJson(d))]
+        ..sort((a, b) {
+          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+          return b.createdAt.compareTo(a.createdAt);
+        });
+
   @override
-  Future<List<Notice>> fetchNotices() => _guard(() async {
-        final snap = await _col('notices').get();
-        return [for (final d in snap.docs) Notice.fromJson(_docJson(d))]
-          ..sort((a, b) {
-            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-            return b.createdAt.compareTo(a.createdAt);
-          });
-      });
+  Future<List<Notice>> fetchNotices() =>
+      _guard(() async => _noticesOf(await _col('notices').get()));
 
   /// Read marks are stored per user under the username key (`noticeReads/DRMK`).
   DocumentReference<Map<String, dynamic>> _readsOf(String userId) =>
@@ -488,12 +507,16 @@ class FirebaseApiService implements ApiService {
           ..sort((a, b) => _naturalId(a.id, b.id));
       });
 
+  Query<Map<String, dynamic>> _notificationsQuery(String userId) =>
+      _col('notifications').where('userId', isEqualTo: userId);
+
+  static List<AppNotification> _notificationsOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      [for (final d in snap.docs) AppNotification.fromJson(_docJson(d))]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
   @override
-  Future<List<AppNotification>> fetchNotifications(String userId) => _guard(() async {
-        final snap = await _col('notifications').where('userId', isEqualTo: userId).get();
-        return [for (final d in snap.docs) AppNotification.fromJson(_docJson(d))]
-          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      });
+  Future<List<AppNotification>> fetchNotifications(String userId) =>
+      _guard(() async => _notificationsOf(await _notificationsQuery(userId).get()));
 
   @override
   Future<void> markNotificationsRead(String userId) => _guard(() async {
@@ -1655,14 +1678,17 @@ class FirebaseApiService implements ApiService {
         });
       });
 
+  Query<Map<String, dynamic>> _specialQuery(String? studentId) => studentId == null
+      ? _col('specialRequests')
+      : _col('specialRequests').where('studentId', isEqualTo: studentId);
+
+  static List<SpecialRequest> _specialOf(QuerySnapshot<Map<String, dynamic>> snap) =>
+      [for (final d in snap.docs) SpecialRequest.fromJson(_docJson(d))]
+        ..sort(SpecialRequest.compare);
+
   @override
-  Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId}) => _guard(() async {
-        Query<Map<String, dynamic>> query = _col('specialRequests');
-        if (studentId != null) query = query.where('studentId', isEqualTo: studentId);
-        final snap = await query.get();
-        return [for (final d in snap.docs) SpecialRequest.fromJson(_docJson(d))]
-          ..sort(SpecialRequest.compare);
-      });
+  Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId}) =>
+      _guard(() async => _specialOf(await _specialQuery(studentId).get()));
 
   @override
   Future<SpecialRequest> decideSpecialRequest(
@@ -1705,4 +1731,58 @@ class FirebaseApiService implements ApiService {
               status: status, decidedBy: actor.name, adminComment: note, decidedAt: DateTime.now());
         });
       });
+
+  // ------------------------------------------------------ B8: live updates
+
+  /// Turns a Firestore listener into a stream of app values. Snapshots that
+  /// still hold this phone's own unsent writes are skipped (their server
+  /// times are not set yet); the confirmed snapshot follows at once, because
+  /// metadata changes are included. Firestore errors become [ApiException].
+  Stream<T> _live<S, T>(Stream<S> source, SnapshotMetadata Function(S) meta, T Function(S) convert) =>
+      source.where((snap) => !meta(snap).hasPendingWrites).map(convert).handleError(
+            (Object e) => throw ApiException(_firestoreMessage(e as FirebaseException)),
+            test: (e) => e is FirebaseException,
+          );
+
+  Stream<T> _watchQuery<T>(
+          Query<Map<String, dynamic>> query, T Function(QuerySnapshot<Map<String, dynamic>>) convert) =>
+      _live(query.snapshots(includeMetadataChanges: true), (s) => s.metadata, convert);
+
+  Stream<T> _watchDoc<T>(DocumentReference<Map<String, dynamic>> ref,
+          T Function(DocumentSnapshot<Map<String, dynamic>>) convert) =>
+      _live(ref.snapshots(includeMetadataChanges: true), (s) => s.metadata, convert);
+
+  @override
+  Stream<Student> watchStudent(String studentId) =>
+      _watchDoc(_col('students').doc(studentId.trim()), _existingStudent);
+
+  @override
+  Stream<List<CourseSection>> watchSections({int? semesterNo}) =>
+      _watchQuery(_sectionsQuery(semesterNo), _sectionsOf);
+
+  @override
+  Stream<List<Enrollment>> watchEnrollments(String studentId) =>
+      _watchQuery(_enrollmentsQuery(studentId), _enrollmentsOf);
+
+  @override
+  Stream<List<ExtraRequest>> watchMyRequests(String studentId) =>
+      _watchQuery(_myRequestsQuery(studentId), _requestsOf);
+
+  @override
+  Stream<List<ExtraRequest>> watchRequestsFor(AppUser staff) =>
+      _watchQuery(_requestsForQuery(staff), _requestsOf);
+
+  @override
+  Stream<AdvisingWindows> watchWindows() => _watchDoc(_windowsRef, _windowsOf);
+
+  @override
+  Stream<List<Notice>> watchNotices() => _watchQuery(_col('notices'), _noticesOf);
+
+  @override
+  Stream<List<AppNotification>> watchNotifications(String userId) =>
+      _watchQuery(_notificationsQuery(userId), _notificationsOf);
+
+  @override
+  Stream<List<SpecialRequest>> watchSpecialRequests({String? studentId}) =>
+      _watchQuery(_specialQuery(studentId), _specialOf);
 }

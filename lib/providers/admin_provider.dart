@@ -6,11 +6,14 @@ import '../models/special_request.dart';
 import '../models/student.dart';
 import '../services/api_service.dart';
 import '../services/catalog.dart';
+import 'live_subscriptions.dart';
 
 class AdminProvider extends ChangeNotifier {
   AdminProvider(this._api);
 
   final ApiService _api;
+  final LiveSubscriptions _live = LiveSubscriptions();
+  int _generation = 0;
 
   AppUser? _user;
   List<Student> _students = [];
@@ -30,32 +33,56 @@ class AdminProvider extends ChangeNotifier {
 
   int count(ClearanceStatus status) => _students.where((s) => s.clearanceStatus == status).length;
 
+  /// Students and faculty are read; the windows and the special
+  /// consideration applications are live (B8), so a new application shows
+  /// up without a refresh.
   Future<void> load(AppUser user) async {
+    final generation = ++_generation;
+    _live.cancel();
     _user = user;
     _isLoading = _students.isEmpty;
     _error = null;
     notifyListeners();
     try {
-      final results = await Future.wait([
-        _api.fetchStudents(),
-        _api.fetchWindows(),
-        _api.fetchFaculty(),
-        _api.fetchSpecialRequests(),
+      await Future.wait([
+        _loadLists(),
+        _live.listen(_api.watchWindows(), (w) {
+          _windows = w;
+          notifyListeners();
+        }),
+        _live.listen(_api.watchSpecialRequests(), (list) {
+          _specials = list;
+          notifyListeners();
+        }),
       ]);
-      _students = results[0] as List<Student>;
-      _windows = results[1] as AdvisingWindows;
-      _faculty = results[2] as List<Faculty>;
-      _specials = results[3] as List<SpecialRequest>;
     } on ApiException catch (e) {
-      _error = e.message;
+      if (generation == _generation) _error = e.message;
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (generation == _generation) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
+  Future<void> _loadLists() async {
+    final results = await Future.wait([_api.fetchStudents(), _api.fetchFaculty()]);
+    _students = results[0] as List<Student>;
+    _faculty = results[1] as List<Faculty>;
+  }
+
+  /// While the streams are live only the student and faculty lists are read again.
   Future<void> refresh() async {
-    if (_user != null) await load(_user!);
+    final user = _user;
+    if (user == null) return;
+    if (!_live.isActive || _error != null || _isLoading) return load(user);
+    try {
+      await _loadLists();
+      notifyListeners();
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+    }
   }
 
   Future<Student> setClearance(String studentId, ClearanceAction action) async {
@@ -78,11 +105,21 @@ class AdminProvider extends ChangeNotifier {
   }
 
   void clear() {
+    _generation++;
+    _live.cancel();
+    _isLoading = false;
+    _error = null;
     _user = null;
     _students = [];
     _windows = null;
     _faculty = [];
     _specials = [];
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _live.cancel();
+    super.dispose();
   }
 }

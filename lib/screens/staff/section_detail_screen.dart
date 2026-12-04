@@ -94,7 +94,8 @@ class _SectionDetailScreenState extends State<SectionDetailScreen> {
     return Scaffold(
       appBar: EduAppBar(title: s.fullLabel, subtitle: s.title),
       body: FutureView<(List<Enrollment>, List<Student>, List<WaitlistEntry>)>(
-        key: _key,
+        // The seat count is live (B8); when it changes the roster is read again.
+        key: ValueKey((_key, s.enrolled)),
         load: () async {
           final r = await Future.wait([
             api.fetchSectionEnrollments(s.id),

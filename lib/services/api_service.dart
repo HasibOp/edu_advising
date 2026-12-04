@@ -156,4 +156,18 @@ abstract class ApiService {
   Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId});
   Future<SpecialRequest> decideSpecialRequest(
       AppUser actor, String requestId, bool approve, String comment);
+
+  // Live updates (B8). Each stream gives the current value as soon as it is
+  // listened to, then a new value after every change made by anyone, until
+  // the subscription is cancelled. Errors arrive as [ApiException].
+
+  Stream<Student> watchStudent(String studentId);
+  Stream<List<CourseSection>> watchSections({int? semesterNo});
+  Stream<List<Enrollment>> watchEnrollments(String studentId);
+  Stream<List<ExtraRequest>> watchMyRequests(String studentId);
+  Stream<List<ExtraRequest>> watchRequestsFor(AppUser staff);
+  Stream<AdvisingWindows> watchWindows();
+  Stream<List<Notice>> watchNotices();
+  Stream<List<AppNotification>> watchNotifications(String userId);
+  Stream<List<SpecialRequest>> watchSpecialRequests({String? studentId});
 }

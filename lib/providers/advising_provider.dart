@@ -7,11 +7,20 @@ import '../models/portal.dart';
 import '../models/student.dart';
 import '../services/advising_rules.dart';
 import '../services/api_service.dart';
+import 'live_subscriptions.dart';
 
+/// The signed-in student's advising data. Student record, windows, the
+/// semester's sections, enrolments and requests are live (B8): another
+/// phone's enrolment changes the seat counts here within seconds.
 class AdvisingProvider extends ChangeNotifier {
   AdvisingProvider(this._api);
 
   final ApiService _api;
+  final LiveSubscriptions _live = LiveSubscriptions();
+  int _generation = 0;
+  bool _ready = false;
+  int? _sectionsSemester;
+  Future<void>? _sectionsReady;
 
   String? _studentId;
   Student? _student;
@@ -79,41 +88,107 @@ class AdvisingProvider extends ChangeNotifier {
   List<String> missingPrerequisites(String courseCode) =>
       AdvisingRules.missingPrerequisites(courseCode, _passed);
 
+  /// Starts listening for [studentId]; completes when every first value is in.
   Future<void> load(String studentId) async {
+    final generation = ++_generation;
+    _live.cancel();
+    _ready = false;
+    _sectionsSemester = null;
+    _sectionsReady = null;
     _studentId = studentId;
     _isLoading = !hasData;
     _error = null;
     notifyListeners();
     try {
-      final student = await _api.fetchStudent(studentId);
-      final results = await Future.wait([
-        _api.fetchWindows(),
-        _api.fetchSections(semesterNo: student.semesterNo),
-        _api.fetchEnrollments(studentId),
-        _api.fetchWaitlist(studentId),
-        _api.fetchMyRequests(studentId),
-        _api.fetchTranscript(studentId),
+      await Future.wait([
+        _live.listen(_api.watchStudent(studentId), _onStudent),
+        _live.listen(_api.watchWindows(), (w) {
+          _windows = w;
+          notifyListeners();
+        }),
+        _live.listen(_api.watchEnrollments(studentId), (list) {
+          _enrollments = list;
+          notifyListeners();
+          _reloadWaitlist();
+        }),
+        _live.listen(_api.watchMyRequests(studentId), (list) {
+          _requests = list;
+          notifyListeners();
+        }),
+        _loadStatic(studentId),
       ]);
-      _student = student;
-      _windows = results[0] as AdvisingWindows;
-      _sections = results[1] as List<CourseSection>;
-      _enrollments = results[2] as List<Enrollment>;
-      _waitlist = results[3] as List<WaitlistEntry>;
-      _requests = results[4] as List<ExtraRequest>;
-      _passed = {
-        for (final t in results[5] as List<TranscriptEntry>)
-          if (t.passed) t.courseCode,
-      };
+      await _sectionsReady;
+      if (generation == _generation) _ready = true;
     } on ApiException catch (e) {
-      _error = e.message;
+      if (generation == _generation) _error = e.message;
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (generation == _generation) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
+  /// The waitlist (positions depend on other students) and the passed
+  /// courses have no stream; they are read here.
+  Future<void> _loadStatic(String studentId) async {
+    final results = await Future.wait([
+      _api.fetchWaitlist(studentId),
+      _api.fetchTranscript(studentId),
+    ]);
+    if (studentId != _studentId) return;
+    _waitlist = results[0] as List<WaitlistEntry>;
+    _passed = {
+      for (final t in results[1] as List<TranscriptEntry>)
+        if (t.passed) t.courseCode,
+    };
+  }
+
+  void _onStudent(Student student) {
+    _student = student;
+    // The sections follow the student's semester (the Administrator may change it).
+    if (_sectionsSemester != student.semesterNo) {
+      _sectionsSemester = student.semesterNo;
+      _sectionsReady = _live.listen(
+        _api.watchSections(semesterNo: student.semesterNo),
+        (list) {
+          _sections = list;
+          notifyListeners();
+          _reloadWaitlist();
+        },
+        key: 'sections',
+      )..ignore();
+    }
+    notifyListeners();
+  }
+
+  /// Seats or enrolments changed: if the student waits for a seat, their
+  /// position (or the seat itself) may have changed too.
+  Future<void> _reloadWaitlist() async {
+    final id = _studentId;
+    if (!_ready || id == null || _waitlist.isEmpty) return;
+    try {
+      final list = await _api.fetchWaitlist(id);
+      if (id != _studentId) return;
+      _waitlist = list;
+      notifyListeners();
+    } on ApiException {
+      return;
+    }
+  }
+
+  /// Pull to refresh, and after each action. While the streams are live they
+  /// already hold the new data; only the waitlist and transcript are read.
   Future<void> refresh() async {
-    if (_studentId != null) await load(_studentId!);
+    final id = _studentId;
+    if (id == null) return;
+    if (!_ready || _error != null || !_live.isActive) return load(id);
+    try {
+      await _loadStatic(id);
+      notifyListeners();
+    } on ApiException {
+      return;
+    }
   }
 
   Set<String> get selected => _selected;
@@ -218,6 +293,12 @@ class AdvisingProvider extends ChangeNotifier {
       _busy(() => _api.updatePhoto(_studentId!, bytes));
 
   void clear() {
+    _generation++;
+    _live.cancel();
+    _ready = false;
+    _sectionsSemester = null;
+    _sectionsReady = null;
+    _isLoading = false;
     _studentId = null;
     _student = null;
     _windows = null;
@@ -230,5 +311,11 @@ class AdvisingProvider extends ChangeNotifier {
     _selectedGroup = null;
     _error = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _live.cancel();
+    super.dispose();
   }
 }

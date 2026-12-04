@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -65,6 +66,40 @@ class MockApiService implements ApiService {
   int _seq = 0;
 
   Future<void> _delay() => Future.delayed(latency);
+
+  // Live updates (B8): every write calls [_touch] right after its delay; each
+  // open stream then reads again (after one more delay, so the write has
+  // finished) and gives the new value.
+  final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  void _touch() => _changes.add(null);
+
+  Stream<T> _watch<T>(Future<T> Function() read) {
+    late final StreamController<T> out;
+    StreamSubscription<void>? changes;
+    var version = 0;
+    Future<void> emit() async {
+      final mine = ++version;
+      try {
+        final value = await read();
+        if (mine == version && !out.isClosed) out.add(value);
+      } on ApiException catch (e) {
+        if (mine == version && !out.isClosed) out.addError(e);
+      }
+    }
+
+    out = StreamController<T>(
+      onListen: () {
+        changes = _changes.stream.listen((_) => emit());
+        emit();
+      },
+      onCancel: () async {
+        await changes?.cancel();
+        await out.close();
+      },
+    );
+    return out.stream;
+  }
   DateTime get _now => DateTime.now();
   String _nextId(String prefix) => '$prefix${++_seq}';
 
@@ -568,6 +603,7 @@ class MockApiService implements ApiService {
     required String emergencyContact,
   }) async {
     await _delay();
+    _touch();
     _students[studentId] = _base(studentId).copyWith(
       phone: phone,
       email: email,
@@ -580,6 +616,7 @@ class MockApiService implements ApiService {
   @override
   Future<Student> updatePhoto(String studentId, Uint8List? bytes) async {
     await _delay();
+    _touch();
     _students[studentId] = _base(studentId).copyWith(
       photoUrl: bytes == null ? '' : 'data:image/jpeg;base64,${base64Encode(bytes)}',
     );
@@ -612,6 +649,7 @@ class MockApiService implements ApiService {
   Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity,
       {int? partNo}) async {
     await _delay();
+    _touch();
     final s = _section(sectionId);
     if (!actor.isStaff) throw const ApiException('Only faculty or the Dean can change seats.');
     if (!_owns(actor, s)) {
@@ -653,6 +691,7 @@ class MockApiService implements ApiService {
   Future<List<Enrollment>> enrollSelected(String studentId, List<String> sectionIds,
       {bool acceptConflicts = false}) async {
     await _delay();
+    _touch();
     final student = _base(studentId);
     if (!student.clearanceStatus.canAdvise) {
       throw const ApiException('Advising is locked: your accounts clearance is Not cleared.');
@@ -677,6 +716,7 @@ class MockApiService implements ApiService {
       AppUser actor, String studentId, List<String> sectionIds,
       {bool acceptConflicts = false}) async {
     await _delay();
+    _touch();
     if (!actor.isStaff) throw const ApiException('Only faculty or the Dean can do this.');
     final student = _base(studentId);
     final bypass = !student.clearanceStatus.canAdvise;
@@ -718,6 +758,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> staffDrop(AppUser actor, String enrollmentId) async {
     await _delay();
+    _touch();
     final e = _enrollments[enrollmentId];
     if (e == null || !e.isActive) throw const ApiException('That course is no longer enrolled.');
     if (!actor.isStaff) {
@@ -763,6 +804,7 @@ class MockApiService implements ApiService {
   Future<WaitlistEntry> joinWaitlist(String studentId, String sectionId,
       {bool acceptConflicts = false}) async {
     await _delay();
+    _touch();
     final student = _base(studentId);
     final s = _section(sectionId);
     if (!student.clearanceStatus.canAdvise) {
@@ -796,6 +838,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> leaveWaitlist(String entryId) async {
     await _delay();
+    _touch();
     _waitlist.removeWhere((w) => w.id == entryId);
   }
 
@@ -830,6 +873,7 @@ class MockApiService implements ApiService {
     bool acceptConflicts = false,
   }) async {
     await _delay();
+    _touch();
     final student = _base(studentId);
     final s = _section(sectionId);
     if (!_windows.extraOpen) throw const ApiException('The extra course window is closed.');
@@ -884,6 +928,7 @@ class MockApiService implements ApiService {
   @override
   Future<ExtraRequest> withdrawExtraRequest(String requestId) async {
     await _delay();
+    _touch();
     final r = _requests[requestId];
     if (r == null) throw const ApiException('Request not found.');
     if (!r.isPending) {
@@ -900,6 +945,7 @@ class MockApiService implements ApiService {
   Future<ExtraRequest> decideExtraRequest(
       AppUser actor, String requestId, bool approve, String comment) async {
     await _delay();
+    _touch();
     final r = _requests[requestId];
     if (r == null) throw const ApiException('Request not found.');
     if (!r.isPending) throw ApiException('This request is already ${r.status.label}.');
@@ -947,6 +993,7 @@ class MockApiService implements ApiService {
   @override
   Future<Student> setClearance(AppUser actor, String studentId, ClearanceAction action) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     final s = _base(studentId);
     final (status, logAction) = switch (action) {
@@ -974,6 +1021,7 @@ class MockApiService implements ApiService {
   @override
   Future<AdvisingWindows> updateWindows(AppUser actor, AdvisingWindows windows) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     final changes = <String>[
       if (windows.regularOpen != _windows.regularOpen)
@@ -1001,6 +1049,7 @@ class MockApiService implements ApiService {
     int capacity = 30,
   }) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     final normalized = code.trim().toUpperCase().replaceAllMapped(
         RegExp(r'^([A-Z]+)\s*(\d+)$'), (m) => '${m[1]} ${m[2]}');
@@ -1046,6 +1095,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteCourse(AppUser actor, String code, int semesterNo) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     final ids = _sections.values
         .where((s) => s.semesterNo == semesterNo && s.courseCode == code)
@@ -1062,6 +1112,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> addSectionGroup(AppUser actor, int semesterNo, int capacity) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     if (capacity < 1) throw const ApiException('Capacity must be at least 1.');
     final groups = _groupNumbers(semesterNo);
@@ -1090,6 +1141,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteSectionGroup(AppUser actor, int semesterNo, int groupNo) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     final ids = _sections.values
         .where((s) => s.semesterNo == semesterNo && s.groupNo == groupNo)
@@ -1123,6 +1175,7 @@ class MockApiService implements ApiService {
   @override
   Future<Notice> saveNotice(AppUser actor, Notice notice) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     if (notice.title.trim().isEmpty || notice.body.trim().isEmpty) {
       throw const ApiException('A notice needs a title and a message.');
@@ -1150,6 +1203,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteNotice(AppUser actor, String noticeId) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     _notices.removeWhere((n) => n.id == noticeId);
     _log(actor, AuditAction.noticeChange, noticeId, 'Deleted notice');
@@ -1175,6 +1229,7 @@ class MockApiService implements ApiService {
   @override
   Future<Faq> saveFaq(AppUser actor, Faq faq) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     if (faq.question.trim().isEmpty || faq.answer.trim().isEmpty) {
       throw const ApiException('An FAQ needs a question and an answer.');
@@ -1200,6 +1255,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteFaq(AppUser actor, String faqId) async {
     await _delay();
+    _touch();
     _requireAdmin(actor);
     _faqs.removeWhere((f) => f.id == faqId);
     _log(actor, AuditAction.faqChange, faqId, 'Deleted FAQ');
@@ -1214,6 +1270,7 @@ class MockApiService implements ApiService {
 
   @override
   Future<void> markNotificationsRead(String userId) async {
+    _touch();
     for (var i = 0; i < _notifications.length; i++) {
       if (_notifications[i].userId == userId) _notifications[i] = _notifications[i].markRead();
     }
@@ -1230,6 +1287,7 @@ class MockApiService implements ApiService {
   @override
   Future<Student> createStudent(AppUser actor, Student student, {required String password}) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final s = AccountRules.checkStudent(student);
     AccountRules.checkPassword(password);
@@ -1247,6 +1305,7 @@ class MockApiService implements ApiService {
   @override
   Future<Student> updateStudent(AppUser actor, Student student) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final old = _base(student.id);
     final s = AccountRules.checkStudent(student);
@@ -1290,6 +1349,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteStudent(AppUser actor, String studentId) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final s = _base(studentId);
     if (_active(studentId).isNotEmpty) {
@@ -1306,6 +1366,7 @@ class MockApiService implements ApiService {
   @override
   Future<Faculty> createFaculty(AppUser actor, Faculty faculty, {required String password}) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final f = AccountRules.checkFaculty(faculty);
     AccountRules.checkPassword(password);
@@ -1321,6 +1382,7 @@ class MockApiService implements ApiService {
   @override
   Future<Faculty> updateFaculty(AppUser actor, Faculty faculty) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final f = AccountRules.checkFaculty(faculty);
     final old = _catalog.facultyByShort(f.shortForm);
@@ -1340,6 +1402,7 @@ class MockApiService implements ApiService {
   @override
   Future<void> deleteFaculty(AppUser actor, String shortForm) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final f = _catalog.facultyByShort(shortForm);
     if (f == null) throw ApiException('No faculty member with short form $shortForm.');
@@ -1377,6 +1440,7 @@ class MockApiService implements ApiService {
       required double previousDues,
       required double requiredAmount}) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     AccountRules.checkAmounts([semesterFee, waiver, previousDues, requiredAmount]);
     final old = _financeOf(studentId);
@@ -1399,6 +1463,7 @@ class MockApiService implements ApiService {
   @override
   Future<FinanceSummary> addPayment(AppUser actor, String studentId, Payment payment) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final old = _financeOf(studentId);
     final p = AccountRules.checkPayment(payment, old.payments);
@@ -1420,6 +1485,7 @@ class MockApiService implements ApiService {
   @override
   Future<FinanceSummary> deletePayment(AppUser actor, String studentId, String txnId) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final old = _financeOf(studentId);
     final p = old.payments.where((x) => x.txnId == txnId).firstOrNull;
@@ -1455,6 +1521,7 @@ class MockApiService implements ApiService {
   @override
   Future<SpecialRequest> applySpecialConsideration(String studentId, String comment) async {
     await _delay();
+    _touch();
     final s = _base(studentId);
     if (s.clearanceStatus.canAdvise) {
       throw const ApiException('You are already cleared for advising; no application is needed.');
@@ -1482,6 +1549,7 @@ class MockApiService implements ApiService {
   @override
   Future<SpecialRequest> withdrawSpecialRequest(String requestId) async {
     await _delay();
+    _touch();
     final r = _specialById(requestId);
     if (!r.isPending) {
       throw ApiException('Only a pending application can be withdrawn (this one is ${r.status.label}).');
@@ -1504,6 +1572,7 @@ class MockApiService implements ApiService {
   Future<SpecialRequest> decideSpecialRequest(
       AppUser actor, String requestId, bool approve, String comment) async {
     await _delay();
+    _touch();
     AccountRules.requireAdmin(actor);
     final r = _specialById(requestId);
     if (!r.isPending) throw ApiException('This application is already ${r.status.label}.');
@@ -1534,4 +1603,39 @@ class MockApiService implements ApiService {
     );
     return updated;
   }
+
+  // ------------------------------------------------------------ live updates
+
+  @override
+  Stream<Student> watchStudent(String studentId) => _watch(() => fetchStudent(studentId));
+
+  @override
+  Stream<List<CourseSection>> watchSections({int? semesterNo}) =>
+      _watch(() => fetchSections(semesterNo: semesterNo));
+
+  @override
+  Stream<List<Enrollment>> watchEnrollments(String studentId) =>
+      _watch(() => fetchEnrollments(studentId));
+
+  @override
+  Stream<List<ExtraRequest>> watchMyRequests(String studentId) =>
+      _watch(() => fetchMyRequests(studentId));
+
+  @override
+  Stream<List<ExtraRequest>> watchRequestsFor(AppUser staff) =>
+      _watch(() => fetchRequestsFor(staff));
+
+  @override
+  Stream<AdvisingWindows> watchWindows() => _watch(fetchWindows);
+
+  @override
+  Stream<List<Notice>> watchNotices() => _watch(fetchNotices);
+
+  @override
+  Stream<List<AppNotification>> watchNotifications(String userId) =>
+      _watch(() => fetchNotifications(userId));
+
+  @override
+  Stream<List<SpecialRequest>> watchSpecialRequests({String? studentId}) =>
+      _watch(() => fetchSpecialRequests(studentId: studentId));
 }

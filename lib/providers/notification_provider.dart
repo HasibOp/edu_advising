@@ -3,11 +3,16 @@ import 'package:flutter/widgets.dart';
 import '../models/app_user.dart';
 import '../models/portal.dart';
 import '../services/api_service.dart';
+import 'live_subscriptions.dart';
 
+/// Notices and the user's notifications, both live (B8): the bell badge and
+/// the "NEW" notice badge change without a refresh.
 class NotificationProvider extends ChangeNotifier {
   NotificationProvider(this._api);
 
   final ApiService _api;
+  final LiveSubscriptions _live = LiveSubscriptions();
+  int _generation = 0;
 
   AppUser? _user;
   List<AppNotification> _notifications = [];
@@ -22,29 +27,43 @@ class NotificationProvider extends ChangeNotifier {
   int get unreadNotifications => _notifications.where((n) => !n.read).length;
   int get unreadCount => unreadNotices + unreadNotifications;
 
-  /// Reloads when the app comes back to the foreground, so a notice posted
-  /// while the app was in the background shows up without a manual refresh.
-  AppLifecycleListener? _lifecycle;
-
   Future<void> load(AppUser user) async {
+    final generation = ++_generation;
+    _live.cancel();
     _user = user;
-    _lifecycle ??= AppLifecycleListener(onResume: refresh);
-    await refresh();
+    try {
+      await Future.wait([
+        _live.listen(_api.watchNotifications(user.id), (list) {
+          _notifications = list;
+          notifyListeners();
+        }),
+        _live.listen(_api.watchNotices(), (list) {
+          _notices = list;
+          notifyListeners();
+        }),
+        _loadReadMarks(user),
+      ]);
+    } on ApiException {
+      // The badges stay empty; the next refresh tries again.
+      if (generation == _generation) _live.cancel();
+    }
   }
 
+  Future<void> _loadReadMarks(AppUser user) async {
+    final read = await _api.fetchReadNoticeIds(user.id);
+    if (_user?.id != user.id) return;
+    // Keep marks made on this phone while the read was on its way.
+    _readNotices = {...read, ..._readNotices};
+    notifyListeners();
+  }
+
+  /// While the streams are live only the read marks are read again.
   Future<void> refresh() async {
     final user = _user;
     if (user == null) return;
+    if (!_live.isActive) return load(user);
     try {
-      final results = await Future.wait([
-        _api.fetchNotifications(user.id),
-        _api.fetchNotices(),
-        _api.fetchReadNoticeIds(user.id),
-      ]);
-      _notifications = results[0] as List<AppNotification>;
-      _notices = results[1] as List<Notice>;
-      _readNotices = results[2] as Set<String>;
-      notifyListeners();
+      await _loadReadMarks(user);
     } on ApiException {
       return;
     }
@@ -67,8 +86,8 @@ class NotificationProvider extends ChangeNotifier {
   }
 
   void clear() {
-    _lifecycle?.dispose();
-    _lifecycle = null;
+    _generation++;
+    _live.cancel();
     _user = null;
     _notifications = [];
     _notices = [];
@@ -78,7 +97,7 @@ class NotificationProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    _lifecycle?.dispose();
+    _live.cancel();
     super.dispose();
   }
 }

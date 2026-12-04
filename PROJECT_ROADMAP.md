@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **157 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **171 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (157 tests, 1 skipped)
+flutter test               # must say: All tests passed (171 tests, 1 skipped)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,7 +315,7 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (157 passing, 1 skipped, on 04 Dec 2026)
+### 2.5 Tests (171 passing, 1 skipped, on 04 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
@@ -327,6 +327,7 @@ Architecture (Plan §14):
 | `test/firebase_login_test.dart` | 9 | Online login (B3): hidden email mapping, role check, Dean, disabled account, wrong password, session restore, logout, offline switch |
 | `test/firebase_reads_test.dart` | 12 | Every Firestore read gives what the offline demo gives (B4) |
 | `test/firebase_advising_test.dart` | 8 | What each advising transaction stores (B5) |
+| `test/live_updates_test.dart` | 14 | B8 on both backends: every stream gets changes made by another user; providers update without a refresh and stop after logout |
 | `test/firebase_admin_test.dart` | 11 | What requests, clearance, windows, course tools, notices and FAQs store and log (B6) |
 | `test/widget_smoke_test.dart` | 14 | Every role's screens at phone size, the clash alert, split-lab routine and seat change, no Drop button, reason required, one-semester PDF, dark-mode inputs, special consideration and a new account through the screens |
 | `test/layout_test.dart` | 18 | Every role's screens (including Accounts and special consideration) at 360x740, 320x568 and 360x740 with 1.3x font; fails on any overflow |
@@ -586,11 +587,29 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
   4. With another Not cleared student, apply for special consideration; approve it as Administrator.
 - Done when: the phone check passes.
 
-#### B8. Live updates (target 09 Dec)
-- [ ] New `ApiService` stream methods: `watchSections`, `watchEnrollments`, `watchStudent`, `watchMyRequests`, `watchRequestsFor`, `watchNotices`, `watchNotifications`, `watchWindows`, `watchSpecialRequests` (the mock gives the same streams from memory).
-- [ ] Providers subscribe while a user is signed in and cancel on logout; screens that show seats, requests, notices and notifications rebuild on each change.
-- [ ] Bell badge and "NEW" notice badge update without a refresh.
-- Done when: with two phones, an enrolment on one lowers the seat count on the other within a few seconds, and a new notice appears on a student phone without touching it.
+#### B8. Live updates — **DONE (04 Dec 2026)**, two-phone check pending
+- [x] New `ApiService` streams:
+  - `watchStudent`, `watchSections`, `watchEnrollments`, `watchMyRequests`, `watchRequestsFor`, `watchWindows`, `watchNotices`, `watchNotifications`, `watchSpecialRequests`;
+  - each gives the current value at once, then a new value after every change by anyone.
+  - Firebase: Firestore snapshot listeners on the same queries as the reads (the query and conversion code is shared, so a stream and a read always agree). Snapshots that still hold this phone's own unsent writes are skipped, because their server times are not set yet; the confirmed one follows at once.
+  - Offline demo: every write signals a change and each open stream reads again.
+- [x] Providers (`lib/providers/live_subscriptions.dart`) subscribe after login and cancel on logout, on reload and when disposed:
+  - student: record, windows, the semester's sections (it follows a semester change by the Administrator), enrolments and requests; the waitlist position is read again when seats or enrolments change;
+  - faculty and Dean: all sections and their requests;
+  - Administrator: windows and special consideration applications (students and faculty are still read, on open and after each change);
+  - everyone: notices and notifications, so the bell badge and the "NEW" notice badge change without a refresh;
+  - the staff Section page reads its roster again when the live seat count changes.
+- [x] Fewer Firestore reads: after an action the providers no longer read everything again (the listeners bring the change); pull to refresh reads only what has no stream (waitlist, transcript, read marks, student and faculty lists). The app no longer reloads notices when it comes back to the foreground; the listeners cover that.
+- [x] Tests: new `test/live_updates_test.dart` (14 tests, 7 on each backend):
+  - seats, enrolments and the section lock; requests and notifications for teacher and student; notices, windows and clearance; special consideration; a cancelled stream; a missing student;
+  - all four providers updating without a refresh and stopping after logout;
+  - the student following a semester change.
+  - 171 tests pass, 1 skipped; `flutter analyze` clean.
+- [ ] Two-phone check (Hasibur), with `dist/EDU-Advising-B8-test.apk`:
+  1. `233000001` and `233000003` both open Semester 10, Section 4; one confirms, and the seat count on the other phone goes up within a few seconds.
+  2. The Administrator posts a notice; a student phone that is just open on Home shows the "NEW" badge and the bell count without being touched.
+  3. A student sends an extra-course request; TRINA's Requests tab shows it at once.
+- Done when: the two-phone check passes.
 
 #### B9. Security Rules, indexes and tests (target 10 Dec)
 - [ ] `firestore.rules`: signed-in only; role from `users/{uid}`; students read and write only their own data (contact fields and photo only); seat counters change only together with a matching enrolment or drop in the same transaction (`getAfter`), never above capacity; enrolment create checks window, clearance (or Dean), own semester, section lock and prerequisites (`passedCourses` has all `prereqs`); faculty only for sections whose `facultyShorts` has their short form, Dean any; settings, courses, notices, FAQs and accounts: Administrator only; audit logs: create only, `actorId` must be the signed-in user, no update or delete.
@@ -648,7 +667,6 @@ Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for spe
 
 ## Known minor issues (not fixed, low priority)
 
-- Notifications reload at login, on Home pull-to-refresh, when the bell or the Notice board opens, and when the app returns to the foreground; not live while a screen stays open. Live updates come with Firestore streams / FCM (Phase 4).
 - `kPrereq` has no entry for courses the offer list never uses (for example CSE 445, CSE 227).
 
 ## Change log
