@@ -12,15 +12,29 @@ import 'package:edu_advising/services/catalog.dart';
 import 'package:edu_advising/services/mock_api_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fake_backend.dart';
+
+/// The acceptance tests of the advising rules. They run twice: on the offline
+/// demo (MockApiService) and on the online version (FirebaseApiService on a
+/// fake Firestore with the same seed data), so both must behave the same.
 void main() {
-  late MockApiService api;
+  group('offline demo', () => advisingFlow(() async => MockApiService(latency: Duration.zero)));
+  group('online (Firestore)', () => advisingFlow(() => fakeOnlineBackend(), online: true));
+}
+
+/// Online steps not built yet: these tests are skipped for the online version.
+const _b6 = 'needs backend step B6 (requests, clearance, windows)';
+
+void advisingFlow(Future<ApiService> Function() create, {bool online = false}) {
+  late ApiService api;
+  String? needsB6() => online ? _b6 : null;
   const dean = AppUser(
       id: 'Dr. MK', role: UserRole.instructor, name: 'Dr. MK', isDean: true, shortName: 'Dr. MK');
   const trina =
       AppUser(id: 'TRINA', role: UserRole.instructor, name: 'Trina', shortName: 'TRINA');
   const admin = AppUser(id: 'admin', role: UserRole.admin, name: 'Administrator');
 
-  setUp(() => api = MockApiService(latency: Duration.zero));
+  setUp(() async => api = await create());
 
   Future<List<CourseSection>> group(int sem, int g) async =>
       (await api.fetchSections(semesterNo: sem)).where((s) => s.groupNo == g).toList();
@@ -34,7 +48,7 @@ void main() {
     final mk = await api.login('dr mk', 'x', UserRole.instructor);
     expect(mk.isDean, isTrue);
     expect((await api.login('TRINA', 'x', UserRole.instructor)).isDean, isFalse);
-  });
+  }, skip: online ? 'online login is tested in firebase_login_test.dart' : null);
 
   test('select all + confirm enrols every course and locks the section', () async {
     final sections = await group(10, 3);
@@ -122,7 +136,7 @@ void main() {
     expect(updated.clearanceStatus, ClearanceStatus.cleared);
     expect(updated.clearanceType, ClearanceType.adminOverride);
     expect(await api.enrollSelected('233000004', [s.id]), hasLength(1));
-  });
+  }, skip: needsB6());
 
   test('Dean advises without clearance and the bypass is logged', () async {
     final s = await section('CSE 459', 10, 2);
@@ -154,7 +168,7 @@ void main() {
           reason: RequestReason.retake),
       throwsA(isA<ApiException>()),
     );
-  });
+  }, skip: needsB6());
 
   test('extra request: one per course, withdraw while pending, approval enrols', () async {
     final s = await section('CSE 225', 5, 6);
@@ -178,7 +192,7 @@ void main() {
     final e = (await api.fetchEnrollments('233000006')).single;
     expect(e.type, EnrollmentType.extra);
     expect(e.label, 'CSE 225.6');
-  });
+  }, skip: needsB6());
 
   test('profile photo is saved and can be removed', () async {
     final withPhoto = await api.updatePhoto('233000001', Uint8List.fromList([1, 2, 3]));
@@ -219,7 +233,7 @@ void main() {
     expect(updated.clearanceStatus, ClearanceStatus.notCleared);
     expect(() => api.enrollSelected('233000001', [s.id]), throwsA(isA<ApiException>()));
     expect(() => api.staffAdvise(trina, '233000001', [s.id]), throwsA(isA<ApiException>()));
-  });
+  }, skip: needsB6());
 
   test('staff advising respects the advising windows', () async {
     final w = await api.fetchWindows();
@@ -232,7 +246,7 @@ void main() {
 
     await api.updateWindows(admin, w.copyWith(regularOpen: true));
     expect(await api.staffAdvise(trina, '233000001', [mine.id]), hasLength(1));
-  });
+  }, skip: needsB6());
 
   test('approving an extra request needs the extra window; rejecting does not', () async {
     final s = await section('CSE 225', 5, 6);
@@ -244,7 +258,7 @@ void main() {
     expect((await api.fetchEnrollments('233000006')), isEmpty);
     final rejected = await api.decideExtraRequest(trina, r.id, false, 'Window closed');
     expect(rejected.status, RequestStatus.rejected);
-  });
+  }, skip: needsB6());
 
   test('there is no credit limit', () async {
     await api.enrollSelected('233000001', [for (final s in await group(10, 3)) s.id]);
@@ -303,7 +317,7 @@ void main() {
     expect(await api.fetchMyRequests('233000001'), isEmpty);
     final r = await send(accept: true);
     expect(r.status, RequestStatus.pending);
-  });
+  }, skip: needsB6());
 
   test('an exam on the same day is a warning too', () async {
     final hum = (await api.fetchSections(semesterNo: 11)).firstWhere((s) => s.courseCode == 'HUM 203');

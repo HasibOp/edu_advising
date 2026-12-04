@@ -1,4 +1,5 @@
 import '../models/class_slot.dart';
+import '../models/course.dart';
 import '../utils/formatters.dart';
 import 'catalog.dart';
 
@@ -44,6 +45,37 @@ class AdvisingRules {
     Map<String, List<ClassSlot>> adding,
   ) =>
       timeClashes(existing, adding).firstOrNull;
+
+  /// Class-time and exam-day clashes between the courses a student already has
+  /// ([active]: course code, section number, semester) and the sections being
+  /// added. Used by both backends, so the warnings are the same online and offline.
+  static List<String> conflicts({
+    required Iterable<(String, int, int)> active,
+    required Iterable<CourseSection> adding,
+  }) {
+    final catalog = Catalog.instance;
+    final existingSlots = <String, List<ClassSlot>>{
+      for (final (code, sectionNo, _) in active)
+        Formatters.sectionLabel(code, sectionNo): catalog.slotsFor(code, sectionNo),
+    };
+    final addSlots = <String, List<ClassSlot>>{
+      for (final s in adding)
+        Formatters.sectionLabel(s.courseCode, (s.nextPart ?? s.parts.first).sectionNo):
+            catalog.slotsFor(s.courseCode, (s.nextPart ?? s.parts.first).sectionNo),
+    };
+    final existingExams = <String, int>{
+      for (final (code, _, semesterNo) in active)
+        if (catalog.examDay(code, semesterNo) case final day?) code: day,
+    };
+    final addExams = <String, int>{
+      for (final s in adding)
+        if (catalog.examDay(s.courseCode, s.semesterNo) case final day?) s.courseCode: day,
+    };
+    return [
+      ...timeClashes(existingSlots, addSlots),
+      ...examClashes(existingExams, addExams),
+    ];
+  }
 
   static List<String> examClashes(Map<String, int> existing, Map<String, int> adding) {
     final result = <String>[];

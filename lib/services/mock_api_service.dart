@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import '../data/demo_data.dart';
 import '../data/misc_data.dart';
 import '../models/app_user.dart';
-import '../models/class_slot.dart';
 import '../models/course.dart';
 import '../models/enrollment.dart';
 import '../models/extra_request.dart';
@@ -462,28 +461,11 @@ class MockApiService implements ApiService {
     ];
   }
 
-  List<String> _conflictsOf(List<Enrollment> active, List<CourseSection> sections) {
-    final existingSlots = <String, List<ClassSlot>>{
-      for (final e in active) e.label: _catalog.slotsFor(e.courseCode, e.sectionNo),
-    };
-    final addSlots = <String, List<ClassSlot>>{
-      for (final s in sections)
-        Formatters.sectionLabel(s.courseCode, (s.nextPart ?? s.parts.first).sectionNo):
-            _catalog.slotsFor(s.courseCode, (s.nextPart ?? s.parts.first).sectionNo),
-    };
-    final existingExams = <String, int>{
-      for (final e in active)
-        if (_catalog.examDay(e.courseCode, e.semesterNo) case final day?) e.courseCode: day,
-    };
-    final addExams = <String, int>{
-      for (final s in sections)
-        if (_catalog.examDay(s.courseCode, s.semesterNo) case final day?) s.courseCode: day,
-    };
-    return [
-      ...AdvisingRules.timeClashes(existingSlots, addSlots),
-      ...AdvisingRules.examClashes(existingExams, addExams),
-    ];
-  }
+  List<String> _conflictsOf(List<Enrollment> active, List<CourseSection> sections) =>
+      AdvisingRules.conflicts(
+        active: [for (final e in active) (e.courseCode, e.sectionNo, e.semesterNo)],
+        adding: sections,
+      );
 
   void _dropSeat(Enrollment e, String by) {
     _enrollments[e.id] = e.dropped(by, _now);

@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // EDU Advising - Firestore Security Rules.
-// Steps B3-B4: only real app accounts may read; writes are open only where listed below.
+// Steps B3-B5: only real app accounts may read; writes are open only where listed below.
 // Anyone can create a bare login with the app's public key, but only the seed
 // script and the Administrator create users/{uid} documents, so a bare login
 // gets nothing. Each later step opens exactly the writes it needs; the full
@@ -24,19 +24,73 @@ service cloud.firestore {
         && profile().disabled != true;
     }
 
+    function me() {
+      return profile().username;
+    }
+
+    function isStudent() {
+      return isMember() && profile().role == 'student';
+    }
+
+    // Faculty and the Dean (the Dean signs in as an instructor with isDean).
+    function isStaff() {
+      return isMember() && profile().role == 'instructor';
+    }
+
+    function changedOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
     // Login reads its own profile (needed to check the role and the disabled flag).
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
     }
 
     // B4: a student edits only their own contact details and photo.
+    // B5: the advising transaction keeps the course list and the section lock
+    // up to date (the student for themselves; faculty and the Dean for anyone).
     match /students/{studentId} {
-      allow update: if isMember()
-        && profile().role == 'student'
-        && profile().username == studentId
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['phone', 'email', 'presentAddress', 'emergencyContact', 'photoUrl'])
+      allow update: if isStudent()
+        && me() == studentId
+        && changedOnly(['phone', 'email', 'presentAddress', 'emergencyContact', 'photoUrl'])
         && (!('photoUrl' in request.resource.data) || request.resource.data.photoUrl.size() < 420000);
+      allow update: if (isStaff() || (isStudent() && me() == studentId))
+        && changedOnly(['activeEnrollments', 'lockedGroup']);
+    }
+
+    // B5: seat counters (students when enrolling; faculty and the Dean also the capacity).
+    // B9 adds the full checks (a seat only together with an enrolment, never above capacity).
+    match /sections/{sectionId} {
+      allow update: if (isStudent() || isStaff()) && changedOnly(['parts']);
+    }
+
+    // B5: enrolment IDs are {studentId}_{sectionId}, so a double tap cannot enrol twice.
+    match /enrollments/{enrollmentId} {
+      allow create, update: if isStudent()
+        && request.resource.data.studentId == me()
+        && enrollmentId == me() + '_' + request.resource.data.sectionId
+        && request.resource.data.status == 'enrolled'
+        && request.resource.data.byUser == me();
+      allow create, update: if isStaff()
+        && enrollmentId == request.resource.data.studentId + '_' + request.resource.data.sectionId;
+    }
+
+    // B5: waitlist entry IDs are {studentId}_{sectionId}; the server time decides the order.
+    match /waitlist/{entryId} {
+      allow create: if isStudent()
+        && request.resource.data.studentId == me()
+        && entryId == me() + '_' + request.resource.data.sectionId
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isStaff() || (isStudent() && entryId.split('_')[0] == me());
+    }
+
+    // B5: audit entries are written by the person who acted, with the server time;
+    // a waitlist promotion is written by the faculty member whose action freed the seat.
+    match /auditLogs/{logId} {
+      allow create: if isMember()
+        && request.resource.data.timestamp == request.time
+        && (request.resource.data.actorId == me()
+            || (isStaff() && request.resource.data.action == 'WAITLIST_PROMOTE'));
     }
 
     // B4: each user keeps their own list of read notices (document ID = username key).
@@ -48,7 +102,11 @@ service cloud.firestore {
     }
 
     // B4: each user may only mark their own notifications as read.
+    // B5: faculty and the Dean notify students (added, dropped, waitlist seat).
     match /notifications/{id} {
+      allow create: if isStaff()
+        && request.resource.data.read == false
+        && request.resource.data.createdAt == request.time;
       allow update: if isMember()
         && resource.data.userId == profile().username
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);

@@ -10,15 +10,19 @@ import '../models/enrollment.dart';
 import '../models/extra_request.dart';
 import '../models/portal.dart';
 import '../models/student.dart';
+import 'advising_rules.dart';
+import 'advising_transaction.dart';
 import 'api_service.dart';
 import 'catalog.dart';
+import 'firestore_json.dart';
 
 /// The online backend: Firebase Auth checks passwords, Cloud Firestore stores
 /// the data (Spark plan, no server code). Every check also runs again in the
 /// Firestore Security Rules (`firestore.rules`).
 ///
 /// Built step by step (PROJECT_ROADMAP.md, Phase 4): B3 login and session;
-/// B4 reads; B5 advising core; B6 requests and admin tools; B7 accounts.
+/// B4 reads; B5 advising core (advising_transaction.dart); B6 requests and
+/// admin tools; B7 accounts.
 class FirebaseApiService implements ApiService {
   FirebaseApiService({FirebaseAuth? auth, FirebaseFirestore? firestore})
       : _auth = auth ?? FirebaseAuth.instance,
@@ -155,22 +159,11 @@ class FirebaseApiService implements ApiService {
     }
   }
 
-  /// Firestore data as the plain JSON the models read: timestamps become ISO
-  /// text, and the document ID is added as `id` when the data has none.
-  static Map<String, dynamic> _plain(Map<String, dynamic> data, [String? id]) {
-    Object? convert(Object? v) => switch (v) {
-          final Timestamp t => t.toDate().toIso8601String(),
-          final Map m => {for (final e in m.entries) e.key as String: convert(e.value)},
-          final List l => [for (final x in l) convert(x)],
-          _ => v,
-        };
-    final out = {for (final e in data.entries) e.key: convert(e.value)};
-    if (id != null) out.putIfAbsent('id', () => id);
-    return out;
-  }
+  static Map<String, dynamic> _plain(Map<String, dynamic> data, [String? id]) =>
+      FirestoreJson.plain(data, id);
 
   static Map<String, dynamic> _docJson(DocumentSnapshot<Map<String, dynamic>> d) =>
-      _plain(d.data() ?? const {}, d.id);
+      FirestoreJson.doc(d);
 
   /// Loads routine, courses, faculty, prerequisites and exam days from Firestore
   /// into [Catalog]. If that fails, the bundled copy inside the app stays in use.
@@ -316,27 +309,8 @@ class FirebaseApiService implements ApiService {
 
   // Sections
 
-  static CourseSection _section(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final d = doc.data()!;
-    final parts = Map<String, dynamic>.from(d['parts'] as Map);
-    final order = [for (final n in d['partOrder'] as List) (n as num).toInt()];
-    return CourseSection(
-      id: doc.id,
-      courseCode: d['courseCode'] as String,
-      title: d['title'] as String,
-      credits: (d['credits'] as num).toDouble(),
-      semesterNo: (d['semesterNo'] as num).toInt(),
-      groupNo: (d['groupNo'] as num).toInt(),
-      parts: [
-        for (final n in order)
-          SectionPart(
-            sectionNo: n,
-            capacity: ((parts['$n'] as Map)['capacity'] as num).toInt(),
-            enrolled: ((parts['$n'] as Map)['enrolled'] as num).toInt(),
-          ),
-      ],
-    );
-  }
+  static CourseSection _section(DocumentSnapshot<Map<String, dynamic>> doc) =>
+      FirestoreJson.section(doc);
 
   /// Same order as the offline app: semester, course order of the offer list, section.
   static int _compareSections(CourseSection a, CourseSection b) {
@@ -527,32 +501,212 @@ class FirebaseApiService implements ApiService {
         await batch.commit();
       });
 
-  // ------------------------------------------------- not built yet (B5 - B7)
+  // ------------------------------------------------ B5: the advising core
+
+  /// Runs [body] inside one Firestore transaction (see [AdvisingTransaction]):
+  /// Firestore repeats it with fresh data when another phone changed the same
+  /// documents meanwhile; nothing is written when a check fails.
+  Future<T> _advising<T>(Future<T> Function(AdvisingTransaction t) body) =>
+      _guard(() => _db.runTransaction((tx) async {
+            final t = AdvisingTransaction(_db, tx);
+            final result = await body(t);
+            t.commit();
+            return result;
+          }));
+
+  /// The first students waiting for a section, found before the transaction
+  /// (a transaction cannot run queries); each one is read again inside it.
+  Future<List<String>> _queueIds(String sectionId) async =>
+      [for (final d in (await _queue(sectionId)).take(_promoteLookahead)) d.id];
+
+  /// How many waiting students one seat change or drop looks at.
+  static const int _promoteLookahead = 10;
+
+  @override
+  Future<List<Enrollment>> enrollSelected(String studentId, List<String> sectionIds,
+          {bool acceptConflicts = false}) =>
+      _advising((t) async {
+        final student = await t.student(studentId);
+        if (!student.clearance.canAdvise) {
+          throw const ApiException('Advising is locked: your accounts clearance is Not cleared.');
+        }
+        if (!(await t.windows()).regularOpen) {
+          throw const ApiException('The regular advising window is closed.');
+        }
+        final sections = [for (final id in sectionIds) await t.section(id)];
+        if (sections.any((s) => s.semesterNo != student.semesterNo)) {
+          throw ApiException('Regular advising is for Semester ${student.semesterNo} only. '
+              'Use the Extra course tab for other semesters.');
+        }
+        final result = t.enrol(student, sections,
+            by: studentId, checkLock: true, acceptConflicts: acceptConflicts);
+        t.log(student.asUser, AuditAction.enroll, studentId,
+            'Enrolled in ${result.map((e) => e.label).join(', ')}');
+        return result;
+      });
+
+  @override
+  Future<List<Enrollment>> staffAdvise(AppUser actor, String studentId, List<String> sectionIds,
+      {bool acceptConflicts = false}) {
+    if (!actor.isStaff) {
+      return Future.error(const ApiException('Only faculty or the Dean can do this.'));
+    }
+    return _advising((t) async {
+      final student = await t.student(studentId);
+      final bypass = !student.clearance.canAdvise;
+      if (bypass && !actor.isDean) {
+        throw const ApiException(
+            'This student is Not cleared. Only the Dean can advise without clearance.');
+      }
+      final sections = [for (final id in sectionIds) await t.section(id)];
+      final windows = await t.windows();
+      for (final s in sections) {
+        final extra = s.semesterNo != student.semesterNo;
+        if (extra ? !windows.extraOpen : !windows.regularOpen) {
+          throw ApiException(extra
+              ? 'The extra course window is closed.'
+              : 'The regular advising window is closed.');
+        }
+      }
+      for (final s in sections) {
+        if (!t.owns(actor, s.id)) {
+          throw ApiException('${s.label} is not your course. You can only add your own courses.');
+        }
+      }
+      final result = t.enrol(student, sections,
+          by: actor.id, checkLock: true, acceptConflicts: acceptConflicts);
+      if (bypass) {
+        t.log(actor, AuditAction.deanBypass, studentId,
+            'Advised without clearance (${student.clearance.label})',
+            bypassed: true);
+      }
+      for (final e in result) {
+        t.log(actor, AuditAction.addByFaculty, studentId, 'Added ${e.label} (${e.type.label})',
+            bypassed: bypass);
+      }
+      t.notify(studentId, 'Courses added',
+          '${actor.name} added ${result.map((e) => e.label).join(', ')} to your courses.');
+      return result;
+    });
+  }
+
+  @override
+  Future<void> staffDrop(AppUser actor, String enrollmentId) => _guard(() async {
+        final found = await _col('enrollments').doc(enrollmentId).get();
+        final sectionId = found.data()?['sectionId'] as String?;
+        final waiting = sectionId == null ? const <String>[] : await _queueIds(sectionId);
+        await _advising((t) async {
+          final e = await t.enrollment(enrollmentId);
+          if (e == null || !e.isActive) {
+            throw const ApiException('That course is no longer enrolled.');
+          }
+          if (!actor.isStaff) {
+            throw const ApiException('Students cannot drop courses. Ask your faculty or the Dean.');
+          }
+          await t.section(e.sectionId);
+          if (!t.owns(actor, e.sectionId)) {
+            throw ApiException('${e.label} is not your course. Only the Dean can drop it.');
+          }
+          final student = await t.student(e.studentId);
+          final queue = e.sectionId == sectionId ? await t.queue(waiting) : const <QueuedStudent>[];
+          t.drop(e, student, actor.id);
+          t.promote(e.sectionId, queue);
+          t.log(actor, AuditAction.dropByFaculty, e.studentId,
+              'Dropped ${e.label} (${e.type.label})');
+          t.notify(e.studentId, 'Course dropped', '${actor.name} dropped ${e.label} ${e.title}.');
+        });
+      });
+
+  @override
+  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity,
+          {int? partNo}) =>
+      _guard(() async {
+        final waiting = await _queueIds(sectionId);
+        return _advising((t) async {
+          final s = await t.section(sectionId);
+          if (!actor.isStaff) {
+            throw const ApiException('Only faculty or the Dean can change seats.');
+          }
+          if (!t.owns(actor, s.id)) {
+            throw ApiException('${s.label} is not your course. Only the Dean can change it.');
+          }
+          final index = partNo == null ? 0 : s.parts.indexWhere((p) => p.sectionNo == partNo);
+          if (index < 0) throw ApiException('${s.label} has no part .$partNo.');
+          final part = s.parts[index];
+          final room = t.roomCapacity(s.id, part.sectionNo);
+          if (capacity < part.enrolled) {
+            throw ApiException('Cannot go below the current enrolment (${part.enrolled}).');
+          }
+          if (capacity > room) {
+            throw ApiException('Cannot go above the room capacity ($room).');
+          }
+          final queue = await t.queue(waiting);
+          t.setCapacity(s.id, part.sectionNo, capacity);
+          t.log(actor, AuditAction.seatChange, s.id,
+              '${AdvisingTransaction.partLabel(s, part.sectionNo)}: ${part.capacity} -> $capacity seats');
+          t.promote(s.id, queue);
+          return t.current(s.id);
+        });
+      });
+
+  @override
+  Future<WaitlistEntry> joinWaitlist(String studentId, String sectionId,
+          {bool acceptConflicts = false}) =>
+      _guard(() async {
+        final ref = AdvisingTransaction.waitlistRef(_db, studentId, sectionId);
+        await _advising((t) async {
+          final student = await t.student(studentId);
+          final s = await t.section(sectionId);
+          if (!student.clearance.canAdvise) {
+            throw const ApiException('Advising is locked: your accounts clearance is Not cleared.');
+          }
+          if (!(await t.windows()).regularOpen) {
+            throw const ApiException('The regular advising window is closed.');
+          }
+          if (s.semesterNo != student.semesterNo) {
+            throw const ApiException('The waitlist is for courses of your own semester.');
+          }
+          if (!s.isFull) throw ApiException('${s.label} still has seats. Enroll instead.');
+          if (student.active.values.any((a) => a['courseCode'] == s.courseCode)) {
+            throw ApiException('${s.courseCode} is already in your courses.');
+          }
+          final locked = student.lockedGroup;
+          if (locked != null && locked != s.groupNo) {
+            throw ApiException('Locked to Section $locked: other sections are view-only.');
+          }
+          if (await t.exists(ref)) {
+            throw ApiException('You are already on the waitlist for ${s.label}.');
+          }
+          if (!acceptConflicts) {
+            final conflicts =
+                AdvisingRules.conflicts(active: student.activeCourses, adding: [s]);
+            if (conflicts.isNotEmpty) throw ConflictException(conflicts);
+          }
+          t.write((tx) => tx.set(ref, {
+                'studentId': studentId,
+                'sectionId': sectionId,
+                'sectionLabel': s.label,
+                'title': s.title,
+                'createdAt': FieldValue.serverTimestamp(),
+              }));
+          t.log(student.asUser, AuditAction.waitlistJoin, studentId,
+              'Joined waitlist of ${s.label}');
+        });
+        final queue = await _queue(sectionId);
+        final index = queue.indexWhere((d) => d.id == ref.id);
+        return _waitEntry(queue[index], index + 1);
+      });
+
+  @override
+  Future<void> leaveWaitlist(String entryId) =>
+      _guard(() => _col('waitlist').doc(entryId).delete());
+
+  // ------------------------------------------------- not built yet (B6 - B7)
 
   static Never _notReady(String step) => throw ApiException(
       'This part of the online version is not ready yet (backend step $step). '
       'Use offline demo mode for now.');
 
-  @override
-  Future<CourseSection> changeSeats(AppUser actor, String sectionId, int capacity,
-          {int? partNo}) =>
-      _notReady('B5');
-  @override
-  Future<List<Enrollment>> enrollSelected(String studentId, List<String> sectionIds,
-          {bool acceptConflicts = false}) =>
-      _notReady('B5');
-  @override
-  Future<List<Enrollment>> staffAdvise(AppUser actor, String studentId, List<String> sectionIds,
-          {bool acceptConflicts = false}) =>
-      _notReady('B5');
-  @override
-  Future<void> staffDrop(AppUser actor, String enrollmentId) => _notReady('B5');
-  @override
-  Future<WaitlistEntry> joinWaitlist(String studentId, String sectionId,
-          {bool acceptConflicts = false}) =>
-      _notReady('B5');
-  @override
-  Future<void> leaveWaitlist(String entryId) => _notReady('B5');
   @override
   Future<ExtraRequest> createExtraRequest(
           {required String studentId,

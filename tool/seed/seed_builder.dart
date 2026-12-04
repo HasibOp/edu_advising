@@ -70,14 +70,26 @@ Future<Map<String, dynamic>> buildSeedData() async {
     final transcript = await api.fetchTranscript(s.id);
     final finance = await api.fetchFinance(s.id);
     final full = await api.fetchStudent(s.id);
+    final active = await api.fetchEnrollments(s.id);
     studentDocs.add({
       ...full.toJson(),
+      // The courses the student has now, so one advising transaction reads one document.
+      'activeEnrollments': {
+        for (final e in active)
+          e.sectionId: {
+            'courseCode': e.courseCode,
+            'sectionNo': e.sectionNo,
+            'semesterNo': e.semesterNo,
+            'groupNo': e.groupNo,
+            'type': e.type.name,
+          },
+      },
       'passedCourses': [for (final t in transcript) if (t.passed) t.courseCode],
       'transcript': [for (final t in transcript) t.toJson()],
       'finance': finance.toJson(),
       'payments': [for (final p in finance.payments) p.toJson()],
     });
-    enrollments.addAll([for (final e in await api.fetchEnrollments(s.id)) e.toJson()]);
+    enrollments.addAll([for (final e in active) e.toJson()]);
     waitlist.addAll([for (final w in await api.fetchWaitlist(s.id)) w.toJson()]);
     requests.addAll([
       for (final r in await api.fetchMyRequests(s.id))
