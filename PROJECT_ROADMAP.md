@@ -450,22 +450,23 @@ Current state (04 Dec 2026):
 | Collection / document | Document ID | Main fields | Who writes it |
 |---|---|---|---|
 | `users/{uid}` | Firebase Auth uid | `username` (`233000001`, `TRINA`, `Dr. MK`, `admin`), `role` (`student`/`instructor`/`admin`), `isDean`, `name`, `shortName`, `disabled` | Seed script; Administrator (Accounts screen) |
-| `usernames/{key}` | lower-case username without spaces (`233000001`, `trina`, `dr.mk`, `admin`) | `uid`, `email` (hidden login email) | Seed script; Administrator |
+| `usernames/{key}` | username key = upper case, letters and digits only, as `Catalog.facultyKey` (`233000001`, `TRINA`, `DRMK`, `ADMIN`) | `uid`, `email` (hidden login email `<key in lower case>@eduadvising.app`), `username`, `role` | Seed script; Administrator |
 | `students/{studentId}` | `233000001` | name, batch, dept, `semesterNo`, cgpa, creditsDone, `passedCourses[]`, `lockedGroup` (null or section number), clearance (`clearanceStatus`, `clearanceType`, `specialConsideration`, `requiredAmount`, `paidAmount`, `dues`), profile fields, `photo` (small JPEG as text) | Student (own contact details and photo only); enrolment transactions (`lockedGroup`); Administrator |
 | `students/{id}/transcript/{courseCode}` | course code | title, credits, semesterNo, term, grade, gradePoint | Seed script; Administrator |
 | `students/{id}/finance/summary` | `summary` | semesterFee, waiver, previousDues, paid, requiredAmount | Administrator |
 | `students/{id}/payments/{auto}` | auto | date, amount, type, txnId, verifiedBy | Administrator |
-| `faculty/{shortKey}` | short form key (`trina`, `dr.mk`) | name, shortForm, email, phone, position (shown as "Not provided" until known) | Seed script; Administrator |
-| `courses/{code}` | `CSE443` | code, title, credits | Seed script; Administrator |
-| `sections/{sectionId}` | `CSE443-10-1` (same IDs as today) | courseCode, title, credits, semesterNo, groupNo, `parts` (map: `"1": {capacity, enrolled}`, `"11": {...}`), `facultyShorts[]`, `prereqs[]`, `roomCapacity` per part | Seed script; seat counts only inside enrolment/drop transactions; Administrator (course tools); faculty/Dean (seat change) |
+| `faculty/{key}` | username key (`TRINA`, `DRMK`) | name, shortForm, email, phone, position (shown as "Not provided" until known) | Seed script; Administrator |
+| `courses/{code}` | `CSE443` | code, title, credits, semesters[] | Seed script; Administrator |
+| `sections/{sectionId}` | `CSE443-10-1` (same IDs as today) | courseCode, title, credits, semesterNo, groupNo, `partOrder[]` (for example `[1, 11]`), `parts` (map: `"1": {capacity, enrolled, roomCapacity}`, `"11": {...}`), `facultyShorts[]` (empty for project courses and "TBA" labs: Dean only), `prereqs[]` | Seed script; seat counts only inside enrolment/drop transactions; Administrator (course tools); faculty/Dean (seat change) |
 | `enrollments/{studentId}_{sectionId}` | as before | studentId, sectionId, courseCode, title, credits, semesterNo, groupNo, `sectionNo` (the part the student sits in), type (`REGULAR`/`EXTRA`), status (`ENROLLED`/`DROPPED`), createdAt (server time), byUser, droppedBy, droppedAt | Enrolment and drop transactions only |
 | `waitlist/{studentId}_{sectionId}` | as named | studentId, sectionId, createdAt (server time, decides the order) | Student (join/leave); drop transaction (promotion) |
 | `extraRequests/{studentId}_{courseCode}_{kind}` | as before | all fields of today's `ExtraRequest`, plus `facultyShorts[]` of the section so faculty can query their requests | Student (create/withdraw); faculty/Dean (decide) |
 | `specialRequests/{auto}` | auto | studentId, studentName, comment, status (`PENDING`/`APPROVED`/`REJECTED`), decidedBy, adminComment, createdAt | Student (create/withdraw); Administrator (decide) |
 | `settings/windows` | `windows` | regularOpen, extraOpen, opensAt, closesAt | Administrator |
-| `routine/{auto}` | auto | day, type (T/L), time, room, course, section, facultyShort, semesterNo (667 slots from `kRoutine`) | Seed script |
-| `exams/{semesterNo}` | `1`..`11` | list of {dayNo, courseCode} from `kExam` | Seed script |
-| `prerequisites/{code}` | course code | required[] from `kPrereq` | Seed script; Administrator |
+| `catalog/routine` | `routine` | `days[]`, `rows[]` (667 slots: day, type T/L, time, room, course, faculty) from `kRoutine`; one document so a login costs 1 read, not 667 | Seed script |
+| `catalog/exams` | `exams` | `semesters` map: semester -> list of {day, course} from `kExam` | Seed script |
+| `catalog/prerequisites` | `prerequisites` | `courses` map: course -> required[] from `kPrereq` | Seed script |
+| `catalog/offer` | `offer` | `semesters` map: semester -> {groups, courses[]} from `kOffer` | Seed script |
 | `notices/{auto}` | auto | title, body, category, pinned, createdBy, createdAt | Administrator |
 | `noticeReads/{username}` | username key | `ids[]` of notices this user has read | That user |
 | `faqs/{auto}` | auto | question, answer, category, keywords[] | Administrator |
@@ -486,12 +487,17 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [x] `.gitignore` blocks key files, `node_modules/` and Firebase logs; `tool/seed/` created with `firebase-admin`.
 - [x] Debug APK builds; `flutter analyze` clean; 74 tests pass.
 
-#### B2. Seed data and accounts (target 05 Dec)
-- [ ] `tool/export_seed_test.dart` (run with `flutter test`): starts today's `MockApiService` and the `Catalog`, and writes everything to `tool/seed/seed_data.json` (sections with simulated seats, routine, exams, faculty, prerequisites, courses, 12 demo students with transcripts and finance, the demo enrolments, waitlist entry, extra requests, notices, FAQs, notifications, windows, audit entries). Firebase then starts with exactly the same demo data as the offline app.
-- [ ] `tool/seed/seed.mjs` (Node + `firebase-admin`): reads the JSON and writes the collections of §4.2 in batches of 400; creates the 68 logins (12 students, 55 faculty, `admin`) with hidden emails `<username>@eduadvising.app` and the one demo password; writes `users` and `usernames`; `--reset` deletes all data first so the database can be reset before the demo.
-- [ ] Section documents get `facultyShorts[]` (from the routine) and `prereqs[]` (from `kPrereq`), so rules and queries do not need the routine.
-- [ ] Run the seed on `edu-advising`; check document counts in the Firebase console against the Dart data (sections, 667 routine slots, 55 faculty, 12 students).
-- Done when: the console shows every collection, and signing in with `233000001` and the demo password works through the REST API.
+#### B2. Seed data and accounts — **DONE (04 Dec 2026)**
+- [x] `tool/seed/export_seed_test.dart` (run with `flutter test tool/seed/export_seed_test.dart` from the project folder): starts today's `MockApiService` and `Catalog` and writes `tool/seed/seed_data.json` (generated, not in git). Firebase starts with exactly the offline demo's data.
+- [x] JSON conversion added to `TranscriptEntry`, `Payment`, `FinanceSummary`, `AppNotification` and `AuditLog.fromJson` (also needed by B4).
+- [x] `tool/seed/seed.mjs` (Node + `firebase-admin`, uses `bulkWriter`): writes every collection of §4.2; creates or updates the 68 logins (12 students, 55 faculty, `admin`) with hidden emails `<key>@eduadvising.app`; `--reset` deletes all app data and the logins the Administrator added later; `--dry-run` only counts.
+- [x] **The demo password is not in the repository** (the repository is public): the script reads it from `EDU_DEMO_PASSWORD`. Ask Hasibur for it.
+- [x] Section documents have `facultyShorts[]` (from the routine) and `prereqs[]` (from `kPrereq`); student documents have `passedCourses[]` and `lockedGroup`; extra requests have `facultyShorts[]`.
+- [x] Routine, exams, prerequisites and offer are 4 `catalog/*` documents (1 read each instead of 667 for the routine).
+- [x] Seeded `edu-advising` on 04 Dec: 1,247 documents (users 68, usernames 68, faculty 55, courses 65, sections 351, students 12, transcript entries 552, finance 12, payments 22, enrolments 3, waitlist 1, extra requests 4, notices 6, FAQs 14, notifications 4, audit entries 5, catalog 4, settings 1).
+- [x] Checked: `233000001`, `drmk` and `admin` sign in through the Firebase Auth REST API with the demo password; a wrong password is refused (`INVALID_LOGIN_CREDENTIALS`); counts read back from Firestore match; `DRMK` -> `Dr. MK`, `isDean = true`.
+- Note: 26 sections have no teacher in the routine (project courses, the 4 "TBA" labs); only the Dean can manage them, as in the offline app.
+- To reseed before the demo (PowerShell, in `tool/seed`): `$env:EDU_DEMO_PASSWORD = "..."` then `node seed.mjs --reset`.
 
 #### B3. Login, logout and the offline switch (target 05 Dec)
 - [ ] `FirebaseApiService.login`: username -> `usernames/{key}` -> hidden email -> `signInWithEmailAndPassword`; read `users/{uid}`; reject a wrong role ("This account is not a Student account") and a `disabled` account; keep today's error messages ("No student account found for ...", "Wrong password").
@@ -499,6 +505,7 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [ ] The app restores the last login when it is opened again (Firebase keeps the session).
 - [ ] Hidden offline switch on the login screen (long-press the EDU seal): "Offline demo mode" uses `MockApiService`; the login screen shows a small "Offline demo" label while it is on.
 - [ ] `main.dart` chooses `FirebaseApiService` by default.
+- [ ] Starter `firestore.rules` (deployed): only signed-in users that have a `users/{uid}` document may read; writes stay closed until each step opens them. Reason: anyone can create a bare login with the app's public key, but only the seed script and the Administrator create `users` documents. The full rules come in B9.
 - Done when: all four demo roles sign in with the real password on the phone; a wrong password and a wrong role are refused.
 
 #### B4. Read data from Firestore (target 06 Dec)

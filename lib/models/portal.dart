@@ -136,6 +136,24 @@ class AppNotification {
   final DateTime createdAt;
   final bool read;
 
+  factory AppNotification.fromJson(Map<String, dynamic> json) => AppNotification(
+        id: json['id'] as String,
+        userId: json['userId'] as String,
+        title: json['title'] as String,
+        body: json['body'] as String,
+        createdAt: DateTime.parse(json['createdAt'] as String),
+        read: json['read'] as bool? ?? false,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'title': title,
+        'body': body,
+        'createdAt': createdAt.toIso8601String(),
+        'read': read,
+      };
+
   AppNotification markRead() => AppNotification(
         id: id,
         userId: userId,
@@ -191,6 +209,18 @@ class AuditLog {
   final bool bypassedClearance;
   final DateTime timestamp;
 
+  factory AuditLog.fromJson(Map<String, dynamic> json) => AuditLog(
+        id: json['id'] as String,
+        actorId: json['actorId'] as String,
+        actorRole: json['actorRole'] as String,
+        action: AuditAction.values.firstWhere((a) => a.code == json['action'],
+            orElse: () => AuditAction.courseChange),
+        targetId: json['targetId'] as String,
+        details: json['details'] as String,
+        bypassedClearance: json['bypassedClearance'] as bool? ?? false,
+        timestamp: DateTime.parse(json['timestamp'] as String),
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'actorId': actorId,
@@ -224,6 +254,26 @@ class TranscriptEntry {
   final double gradePoint;
 
   bool get passed => grade != 'F';
+
+  factory TranscriptEntry.fromJson(Map<String, dynamic> json) => TranscriptEntry(
+        courseCode: json['courseCode'] as String,
+        title: json['title'] as String,
+        credits: (json['credits'] as num).toDouble(),
+        semesterNo: json['semesterNo'] as int,
+        term: json['term'] as String,
+        grade: json['grade'] as String,
+        gradePoint: (json['gradePoint'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'courseCode': courseCode,
+        'title': title,
+        'credits': credits,
+        'semesterNo': semesterNo,
+        'term': term,
+        'grade': grade,
+        'gradePoint': gradePoint,
+      };
 }
 
 class Payment {
@@ -241,6 +291,22 @@ class Payment {
   final String type;
   final String txnId;
   final String verifiedBy;
+
+  factory Payment.fromJson(Map<String, dynamic> json) => Payment(
+        date: DateTime.parse(json['date'] as String),
+        amount: (json['amount'] as num).toDouble(),
+        type: json['type'] as String,
+        txnId: json['txnId'] as String,
+        verifiedBy: json['verifiedBy'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'date': date.toIso8601String(),
+        'amount': amount,
+        'type': type,
+        'txnId': txnId,
+        'verifiedBy': verifiedBy,
+      };
 }
 
 class FinanceSummary {
@@ -263,4 +329,24 @@ class FinanceSummary {
 
   double get totalPayable => semesterFee - waiver + previousDues;
   double get dues => (totalPayable - paid).clamp(0, double.infinity).toDouble();
+
+  /// [payments] are stored separately (one document each), so they are passed in.
+  factory FinanceSummary.fromJson(Map<String, dynamic> json, {List<Payment> payments = const []}) =>
+      FinanceSummary(
+        semesterFee: (json['semesterFee'] as num).toDouble(),
+        waiver: (json['waiver'] as num).toDouble(),
+        previousDues: (json['previousDues'] as num? ?? 0).toDouble(),
+        paid: (json['paid'] as num).toDouble(),
+        requiredAmount: (json['requiredAmount'] as num? ?? 0).toDouble(),
+        payments: payments,
+      );
+
+  /// Without the payments: they are stored as separate documents.
+  Map<String, dynamic> toJson() => {
+        'semesterFee': semesterFee,
+        'waiver': waiver,
+        'previousDues': previousDues,
+        'paid': paid,
+        'requiredAmount': requiredAmount,
+      };
 }
