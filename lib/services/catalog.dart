@@ -30,30 +30,77 @@ class Faculty {
   }
 }
 
+/// Reference data: routine, courses per semester, faculty, prerequisites and
+/// exam days. Starts from the bundled data files (offline demo); the online
+/// version replaces it after login with the copy stored in Firestore
+/// (`catalog/*` documents and the `faculty` collection), see [replace].
 class Catalog {
   Catalog._() {
-    for (final row in kRoutine) {
+    useBundled();
+  }
+
+  static final Catalog instance = Catalog._();
+
+  List<String> _days = kDays;
+  Map<String, List<String>> _prereq = kPrereq;
+  Map<int, List<(int, String)>> _exams = kExam;
+  Map<int, int> _groups = {};
+
+  /// Back to the data files inside the app (offline demo and tests).
+  void useBundled() {
+    replace(
+      days: kDays,
+      routine: kRoutine,
+      courses: {
+        for (final e in kOffer.entries) e.key: [for (final c in e.value.c) (c.$1, c.$2, c.$3)],
+      },
+      groups: {for (final e in kOffer.entries) e.key: e.value.n},
+      faculty: [for (final f in kFaculty) (f.$1, f.$2)],
+      prerequisites: kPrereq,
+      exams: kExam,
+    );
+  }
+
+  /// Replaces all reference data at once (used with the data read from Firestore).
+  void replace({
+    required List<String> days,
+    required List<RoutineRow> routine,
+    required Map<int, List<OfferCourse>> courses,
+    required Map<int, int> groups,
+    required List<(String name, String short)> faculty,
+    required Map<String, List<String>> prerequisites,
+    required Map<int, List<(int, String)>> exams,
+  }) {
+    _slots.clear();
+    _bySection.clear();
+    _bySemester.clear();
+    _byCode.clear();
+    _faculty.clear();
+    _facultyByKey.clear();
+    for (final row in routine) {
       final slot = _parseRow(row);
       _slots.add(slot);
       if (slot.sectionNo != null && !slot.isEee) {
         _bySection.putIfAbsent(slot.label, () => []).add(slot);
       }
     }
-    for (final entry in kOffer.entries) {
-      for (final c in entry.value.c) {
+    for (final entry in courses.entries) {
+      for (final c in entry.value) {
         final course = Course(code: c.$1, title: c.$2, credits: c.$3, semesterNo: entry.key);
         _bySemester.putIfAbsent(entry.key, () => []).add(course);
         _byCode.putIfAbsent(c.$1, () => course);
       }
     }
-    for (final f in kFaculty) {
-      final faculty = Faculty(name: f.$1, shortForm: f.$2);
-      _faculty.add(faculty);
-      _facultyByKey[facultyKey(f.$2)] = faculty;
+    for (final f in faculty) {
+      final member = Faculty(name: f.$1, shortForm: f.$2);
+      _faculty.add(member);
+      _facultyByKey[facultyKey(f.$2)] = member;
     }
+    _days = days;
+    _groups = groups;
+    _prereq = prerequisites;
+    _exams = exams;
   }
-
-  static final Catalog instance = Catalog._();
 
   final List<ClassSlot> _slots = [];
   final Map<String, List<ClassSlot>> _bySection = {};
@@ -65,7 +112,7 @@ class Catalog {
   static final RegExp _courseRe = RegExp(r'^([A-Z]+ \d+)(?:\.(\d+))?( \(EEE\))?$');
 
   static ClassSlot _parseRow(RoutineRow row) {
-    final m = _courseRe.firstMatch(row.$5)!;
+    final m = _courseRe.firstMatch(row.$5) ?? _courseRe.firstMatch('TBA 000')!;
     final (start, end) = ClassSlot.parseTime(row.$3);
     return ClassSlot(
       day: row.$1,
@@ -84,13 +131,13 @@ class Catalog {
   static String facultyKey(String shortForm) =>
       shortForm.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
-  List<String> get days => kDays;
+  List<String> get days => _days;
   List<ClassSlot> get allSlots => _slots;
   List<Faculty> get faculty => _faculty;
-  int get semesterCount => kOffer.length;
-  List<int> get semesters => kOffer.keys.toList()..sort();
+  int get semesterCount => _groups.length;
+  List<int> get semesters => _groups.keys.toList()..sort();
 
-  int groupCount(int semesterNo) => kOffer[semesterNo]?.n ?? 0;
+  int groupCount(int semesterNo) => _groups[semesterNo] ?? 0;
 
   List<Course> coursesOf(int semesterNo) => _bySemester[semesterNo] ?? const [];
   Course? course(String code) => _byCode[code];
@@ -127,9 +174,9 @@ class Catalog {
     return result;
   }
 
-  List<String> prerequisitesOf(String courseCode) => kPrereq[courseCode] ?? const [];
+  List<String> prerequisitesOf(String courseCode) => _prereq[courseCode] ?? const [];
 
-  List<(int, String)> examsOf(int semesterNo) => kExam[semesterNo] ?? const [];
+  List<(int, String)> examsOf(int semesterNo) => _exams[semesterNo] ?? const [];
 
   int? examDay(String courseCode, int semesterNo) {
     for (final (day, code) in examsOf(semesterNo)) {

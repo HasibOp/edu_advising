@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **83 tests pass** (04 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **95 tests pass** (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (83 tests)
+flutter test               # must say: All tests passed (95 tests)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,7 +315,7 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (83, all passing on 04 Dec 2026)
+### 2.5 Tests (95, all passing on 04 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
@@ -510,15 +510,20 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [x] `main.dart` uses `FirebaseApiService` by default, `MockApiService` for the offline switch.
 - [x] Starter `firestore.rules` deployed to `edu-advising` (`firebase.json` now points to `firestore.rules` and `firestore.indexes.json`): reads only for signed-in logins with an active `users/{uid}` document; every write closed. Checked live: a seeded student reads (200) but cannot write (403); a bare login made with the public key and an unauthenticated request get 403.
 - [x] Tests: `test/firebase_login_test.dart` (9 tests with `firebase_auth_mocks` and `fake_cloud_firestore`: email mapping, right role, Dean, wrong role, disabled, no profile, wrong password, empty fields, session restore and logout, long-press switch). All 83 tests pass; `flutter analyze` clean.
-- [ ] Phone check (Hasibur): install `dist/EDU-Advising-B3-test.apk`; sign in as `233000001`, `TRINA`, `Dr. MK` and `admin` with the demo password; a wrong password and a wrong role are refused; close and reopen the app (still signed in); log out; long-press the logo (Offline demo works without internet). Screens after login show "not ready yet" until B4.
+- [ ] Phone check (Hasibur): install `dist/EDU-Advising-B3-test.apk`; sign in as `233000001`, `TRINA`, `Dr. MK` and `admin` with the demo password; a wrong password and a wrong role are refused; close and reopen the app (still signed in); log out; long-press the logo (Offline demo works without internet). Since B4 the screens show the Firestore data; actions that change advising data show "not ready yet" until B5-B6.
 - Done when: the phone check passes.
 
-#### B4. Read data from Firestore (target 06 Dec)
-- [ ] `Catalog` loads routine, exams, faculty and prerequisites from Firestore once after login (cached on the phone by Firestore); offline mode keeps the bundled data.
-- [ ] Read methods: `fetchStudent(s)`, `fetchTranscript`, `fetchFinance`, `fetchSections`, `fetchEnrollments`, `fetchSectionEnrollments`, `fetchWaitlist`, `fetchSectionWaitlist`, `fetchMyRequests`, `fetchRequestsFor`, `fetchWindows`, `fetchAuditLogs`, `fetchNotices`, `fetchReadNoticeIds`, `fetchFaqs`, `fetchNotifications`.
-- [ ] Converters between Firestore documents and today's models (`fromFirestore` / `toFirestore`), timestamps converted to `DateTime`.
-- [ ] Simple updates: `updateContact`, `updatePhoto` (resize to at most 256 px and JPEG 70%, stored in the student document), `markNoticeRead`, `markNotificationsRead`.
-- Done when: every screen of every role shows the Firestore data (same as the offline demo), and a contact edit survives an app restart.
+#### B4. Read data from Firestore — **DONE (04 Dec 2026)**, phone check pending
+- [x] `Catalog` loads routine, exam days, faculty, prerequisites and the offer list (courses and group counts per semester) from the 4 `catalog/*` documents and the `faculty` collection after every login and session restore (`Catalog.replace`). If the read fails, the copy bundled in the app stays in use. The offline switch and logout go back to the bundled copy (`Catalog.useBundled`).
+- [x] Read methods in `FirebaseApiService`: `fetchStudent(s)`, `fetchTranscript` (by semester, then offer-list order), `fetchFinance` (summary + `payments`), `fetchSections` (optional `semesterNo` filter; `parts` map turned back into the list using `partOrder`; same order as the offline app), `fetchEnrollments`, `fetchSectionEnrollments`, `fetchWaitlist` / `fetchSectionWaitlist` (position = order of `createdAt`), `fetchMyRequests`, `fetchRequestsFor` (faculty: `facultyShorts` array-contains their short form; Dean: all), `fetchWindows`, `fetchAuditLogs` (newest first, at most 500), `fetchNotices` (pinned first, then newest), `fetchReadNoticeIds`, `fetchFaqs` (F1, F2 ... F10 order), `fetchNotifications`.
+- [x] Conversion: one helper turns Firestore timestamps into the ISO text the models already read (`fromJson`), and adds the document ID as `id`; Firestore errors become the app's messages ("You do not have permission to do that.", "No internet connection ...").
+- [x] Simple updates: `updateContact`, `updatePhoto` (the picker makes it at most 256 px, JPEG 70%; stored as a data URL in `photoUrl`, at most 300 KB, because Storage needs the paid plan), `markNoticeRead` (`noticeReads/{username key}`, `ids` array), `markNotificationsRead` (one batch).
+- [x] Rules deployed for these writes: a student may change only their own `phone`, `email`, `presentAddress`, `emergencyContact` and `photoUrl`; each user writes only their own `noticeReads` document; a user may only set `read` on their own notifications. Checked live on 04 Dec with student `233000002` (13 checks): own reads and the allowed updates 200; own CGPA, another student, the Dean's read list, notification text, another user's notification, a section and deleting the student document all 403. The data was restored afterwards.
+- [x] `tool/seed/seed_builder.dart`: the seed data is built in one place, used by the exporter and by the tests (same output as before).
+- [x] Tests: `test/firebase_reads_test.dart` (12 tests): fills `fake_cloud_firestore` with the seed exactly as `seed.mjs` does, then checks that every read gives what the offline demo gives (catalog, all 12 students with transcripts and finance, all 351 sections in order, enrolments, waitlist positions, requests per teacher and for the Dean, notices, FAQs, audit log, windows), that the catalog really comes from Firestore and logout restores the bundled one, read marks, notifications, contact and photo updates, the photo size limit, and the permission message. All 95 tests pass; `flutter analyze` clean.
+- [ ] Phone check (Hasibur): sign in as each role; every screen shows the same data as the offline demo; edit your contact details, close and reopen the app, the change is still there.
+- Note: the routine names 25 teachers who have no account (for example AAF1-3, AZMAIN, FARIA); only the 55 faculty of the faculty list can sign in. Requests for their sections are seen by the Dean only. See Open decisions, item 3.
+- Done when: the phone check passes.
 
 #### B5. Advising core: enrol, drop, waitlist, seats (target 07 Dec)
 - [ ] `enrollSelected` and `staffAdvise` in **one Firestore transaction**: read window, student, sections and the student's active enrolments; check in this order: clearance (Dean skips it and the bypass is logged), window, own semester / own course (faculty) or any (Dean), section lock, already taken, prerequisites, seat; then class-time and exam-day clashes -> `ConflictException` unless `acceptConflicts`; then write enrolments (part with a free seat), seat counters, `lockedGroup`, audit entry, notification. All or nothing.
@@ -603,6 +608,7 @@ Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for spe
 
 1. Real faculty emails, phones and positions (Plan §21 item 3). Until then the directory shows "Not provided".
 2. The 4 lab sections with no time in the routine (EEE 112.6, CSE 212.6, EEE 214.8, CSE 312.5): what are their class times?
+3. The routine names 25 teachers who are not in the faculty list (for example AAF1, AAF2, AAF3, AZMAIN, FARIA), so they have no login. Should they get faculty accounts (name and short form needed), or stay as they are (the Dean handles their sections)?
 
 ## Known minor issues (not fixed, low priority)
 

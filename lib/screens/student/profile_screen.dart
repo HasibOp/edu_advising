@@ -145,7 +145,7 @@ class ProfileScreen extends StatelessWidget {
     if (choice is ImageSource) {
       try {
         final file = await ImagePicker()
-            .pickImage(source: choice, maxWidth: 512, maxHeight: 512, imageQuality: 80);
+            .pickImage(source: choice, maxWidth: 256, maxHeight: 256, imageQuality: 70);
         if (file == null) return;
         bytes = await file.readAsBytes();
       } catch (_) {

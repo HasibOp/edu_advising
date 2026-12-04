@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // EDU Advising - Firestore Security Rules.
-// Step B3 (starter rules): only real app accounts may read; all writes are closed.
+// Steps B3-B4: only real app accounts may read; writes are open only where listed below.
 // Anyone can create a bare login with the app's public key, but only the seed
 // script and the Administrator create users/{uid} documents, so a bare login
 // gets nothing. Each later step opens exactly the writes it needs; the full
@@ -27,6 +27,31 @@ service cloud.firestore {
     // Login reads its own profile (needed to check the role and the disabled flag).
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
+    }
+
+    // B4: a student edits only their own contact details and photo.
+    match /students/{studentId} {
+      allow update: if isMember()
+        && profile().role == 'student'
+        && profile().username == studentId
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['phone', 'email', 'presentAddress', 'emergencyContact', 'photoUrl'])
+        && (!('photoUrl' in request.resource.data) || request.resource.data.photoUrl.size() < 420000);
+    }
+
+    // B4: each user keeps their own list of read notices (document ID = username key).
+    match /noticeReads/{key} {
+      allow create, update: if isMember()
+        && profile().key == key
+        && request.resource.data.keys().hasOnly(['ids'])
+        && request.resource.data.ids is list;
+    }
+
+    // B4: each user may only mark their own notifications as read.
+    match /notifications/{id} {
+      allow update: if isMember()
+        && resource.data.userId == profile().username
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
     }
 
     match /{document=**} {

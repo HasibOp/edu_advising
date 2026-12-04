@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'api_service.dart';
+import 'catalog.dart';
 
 /// Chooses the backend the app talks to: the online one (Firebase) by default,
 /// or the offline demo (dummy data in memory) as a backup when there is no
@@ -25,6 +26,8 @@ class AppMode extends ChangeNotifier {
   void toggle() {
     if (!canSwitch) return;
     _isOffline = !_isOffline;
+    // The offline demo always uses the reference data bundled in the app.
+    if (_isOffline) Catalog.instance.useBundled();
     notifyListeners();
   }
 }
