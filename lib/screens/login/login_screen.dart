@@ -154,33 +154,38 @@ class _LoginScreenState extends State<LoginScreen> {
                 style: TextStyle(
                     fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.primary)),
             const SizedBox(height: 16),
-            SegmentedButton<UserRole>(
-              segments: const [
-                ButtonSegment(
-                    value: UserRole.student,
-                    label: Text('Student'),
-                    icon: Icon(Icons.school_outlined)),
-                ButtonSegment(
-                    value: UserRole.instructor,
-                    label: Text('Instructor'),
-                    icon: Icon(Icons.co_present_outlined)),
-                ButtonSegment(
-                    value: UserRole.admin,
-                    label: Text('Admin'),
-                    icon: Icon(Icons.admin_panel_settings_outlined)),
-              ],
-              selected: {_role},
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                selectedBackgroundColor: AppColors.tint,
-                selectedForegroundColor: AppColors.primary,
-                foregroundColor: AppColors.textMuted,
-                textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                visualDensity: VisualDensity.compact,
-              ),
-              onSelectionChanged: (value) {
-                setState(() => _role = value.first);
-                auth.clearError();
+            // Icons only where there is room for them beside the names: on a
+            // narrow phone "Instructor" would otherwise break over two lines.
+            LayoutBuilder(
+              builder: (context, box) {
+                final icons = box.maxWidth >= 340;
+                ButtonSegment<UserRole> segment(UserRole role, String name, IconData icon) =>
+                    ButtonSegment(
+                        value: role,
+                        label: Text(name, maxLines: 1, softWrap: false),
+                        icon: icons ? Icon(icon) : null);
+                return SegmentedButton<UserRole>(
+                  segments: [
+                    segment(UserRole.student, 'Student', Icons.school_outlined),
+                    segment(UserRole.instructor, 'Instructor', Icons.co_present_outlined),
+                    segment(UserRole.admin, 'Admin', Icons.admin_panel_settings_outlined),
+                  ],
+                  selected: {_role},
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    selectedBackgroundColor: AppColors.tint,
+                    selectedForegroundColor: AppColors.primary,
+                    foregroundColor: AppColors.textMuted,
+                    textStyle: const TextStyle(
+                        fontFamily: 'Poppins', fontSize: 12.5, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onSelectionChanged: (value) {
+                    setState(() => _role = value.first);
+                    auth.clearError();
+                  },
+                );
               },
             ),
             const SizedBox(height: 16),

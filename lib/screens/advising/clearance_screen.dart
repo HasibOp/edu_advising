@@ -53,7 +53,7 @@ class ClearanceScreen extends StatelessWidget {
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         minimumSize: const Size.fromHeight(52),
-                        textStyle: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                        textStyle: const TextStyle(fontFamily: 'Poppins', fontSize: 15.5, fontWeight: FontWeight.w600),
                       ),
                     )
                   else ...[

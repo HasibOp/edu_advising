@@ -29,8 +29,8 @@ Status labels:
 | 0 | Tooling and project setup | n/a | DONE |
 | 1 | Real university data in the app | n/a | DONE (4 lab sections have no time, see Phase 1) |
 | 2 | Frontend, all screens on dummy data (Plan §17 Phase A) | **01 Nov 2026** | DONE |
-| 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code done; phone test, data spot-check and screenshots remain (§3) |
-| 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | IN PROGRESS: requirements agreed 04 Dec (Phase 4, §4.0) |
+| 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code and screenshots done; phone test and data spot-check remain (§3) |
+| 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | DONE in code (B1-B10, 04 Dec); the phone test (§4.5) remains |
 | 5 | Report, demo video, viva (Plan §17 Phase C) | **12-13 Dec 2026** | TODO |
 
 Facts from the plan (Plan §1, §13):
@@ -38,13 +38,15 @@ Facts from the plan (Plan §1, §13):
 - Advising is the only main module.
 - No live payment gateway. No separate Dean login: Dr. MK signs in as an instructor.
 
-### Where we stand (03 Dec 2026)
+### Where we stand (04 Dec 2026)
 
-- Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **172 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
-- A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
-- The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
-- Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
+- Every screen of the plan exists. The app runs on **Firebase** (`FirebaseApiService`: Auth + Firestore, Spark plan); the dummy-data version (`MockApiService`) stays as a hidden offline switch (long-press the logo).
+- Backend steps B1-B10 are done in code (Phase 4): seed, login, reads, advising transactions, requests, admin tools, accounts, special consideration, live updates, full Security Rules.
+- `flutter analyze`: no issues. `flutter test`: **172 tests pass**, 1 skipped (the online login, tested in its own file). Emulator: **19 rules and concurrency tests pass** (`tool/rules_test`).
+- A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 04 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet** (§4.5).
+- Screenshots of every screen: `dist/screenshots/` (49 PNGs, `tool/screenshots/screenshots_test.dart`).
+- The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`).
+- What is left is manual: the phone tests (§3.1, §4.5), the data spot-check (§3.2), the report, video and viva (Phase 5).
 
 ### Pending work, in order
 
@@ -54,9 +56,9 @@ Facts from the plan (Plan §1, §13):
 | 2 | Get the latest `main` on every laptop before working. Anyone who pulled commit `f63bff3` must run `git fetch` then `git reset --hard origin/main` (commit or copy local work first) | Everyone | `main` was force-pushed on 03 Dec (commit `f63bff3` replaced by `5503f2a`, same code) |
 | 3 | Spot-check routine, exam routine and offer list against the source PDFs, semesters 4, 10 and 11 (§3.2) | TBD | Plan §19 requires it |
 | 4 | Fill the 4 lab sections that have no time (§Phase 1) | TBD | They show "TBA" |
-| 5 | Take a screenshot of every screen for the report (§3.3) | TBD | Plan §17 step 12 |
+| 5 | ~~Take a screenshot of every screen for the report (§3.3)~~ DONE 04 Dec: `dist/screenshots/` | - | Plan §17 step 12 |
 | 6 | Answer the open decisions (§ Open decisions) | Team | Faculty contact data; class times of the 4 "TBA" lab sections |
-| 7 | Backend (Phase 4) | TBD | Due 13 Dec |
+| 7 | Backend (Phase 4): code DONE; run the backend phone test script (§4.5) on two phones | Hasibur | Due 13 Dec; nothing of the backend was tried on a real phone yet |
 | 8 | Report, video, viva (Phase 5) | All four | Due 12-13 Dec |
 
 ---
@@ -365,7 +367,7 @@ Known issues from the old demo (Plan §20), all avoided:
 |---|---|---|---|---|
 | 3.1 | Install `dist/EDU-Advising.apk` on at least two real phones and run the phone test script below | TBD | **TODO** | No crash; notes and screenshots saved |
 | 3.2 | Spot-check the routine, exam routine and offer list in the app against the source PDFs: at least semesters 4, 10 and 11 (Plan §19). Also check the 4 lab sections with no time (Phase 1) | TBD | **TODO** | Mismatches fixed in `resources/` and regenerated |
-| 3.3 | Take screenshots of every screen for the report (Plan §17 step 12) | TBD | **TODO** | Folder of screenshots |
+| 3.3 | Take screenshots of every screen for the report (Plan §17 step 12) | Claude | **DONE** (04 Dec) | `dist/screenshots/`, 49 PNGs from `tool/screenshots/screenshots_test.dart` (B10) |
 | 3.4 | Commit and push the work of 26-28 Oct (§1) | Hasibur | **DONE** (28 Oct) | `git log` on GitHub shows it |
 | 3.5 | Optional: tests for "reason required" and "no Drop button" | - | **DONE** (28 Oct) | Tests pass |
 | 3.6 | Optional: a student "Apply for special consideration" button, if the team wants it | Team | DECISION | Decision recorded here |
@@ -414,11 +416,11 @@ Run it once per phone. Note anything that looks wrong or crashes, with a screens
 
 ---
 
-## Phase 4: Backend, due 13 Dec 2026 (IN PROGRESS: requirements agreed 04 Dec)
+## Phase 4: Backend, due 13 Dec 2026 (DONE in code 04 Dec; phone test pending, §4.5)
 
 Faculty announcement (backend phase): the app must talk to a real backend and database; **CRUD (create, read, update, delete) must be shown**; every feature in the proposal must work; the stack must match the proposal (Firebase). Deadline **13 Dec 2026**.
 
-Current state (04 Dec 2026):
+Starting point (04 Dec 2026, before B1):
 - No Firebase packages in `pubspec.yaml`; no `firebase.json`, `firestore.rules` or `google-services.json`.
 - No `ApiService` implementation other than `MockApiService`.
 - This PC has Node 24, the Firebase CLI 15.26 (logged in as the project owner) and the FlutterFire CLI 1.5.0. The service-account key is at `E:\edu_advising_secrets\service-account.json` (outside the repository; `.gitignore` also blocks key files).
@@ -648,13 +650,15 @@ Indexes (`firestore.indexes.json`, B9): enrollments (studentId+status, sectionId
   npm test        # starts the emulator, runs both files, must say: pass 19, fail 0
   ```
 
-#### B10. Phone test, APK, documents (target 11 Dec)
-- [ ] Reset the database with `seed.mjs --reset`; build the release APK; install it on two phones; run the phone test script (§3.1) on Firebase, plus the two-phone live-update and last-seat tests, and the offline switch in flight mode.
-- [ ] Screenshots of every screen (also for the report, §3.3).
-- [ ] Viva guide (`docs/`): one page each for login and roles, the data model (ER diagram), the enrolment transaction and seat protection, Security Rules, CRUD screens, live updates, and the Spark-plan limits (no push, no server code).
-- [ ] Update this file: every step marked DONE, test counts, known limits.
-- [ ] Commit and push **without any AI co-author line**; check `git log origin/main --format=%B | grep -ci co-authored` prints 0.
-- Done when: the APK on the phones works against Firebase and the documents are ready for the report (12 Dec) and the viva (13 Dec).
+#### B10. Phone test, APK, documents — **DONE (04 Dec 2026)** except the phone test
+- [x] Database reset with `seed.mjs --reset` (04 Dec, 1,247 documents); release APK built: `dist/EDU-Advising.apk` (universal, Android 7.0+).
+- [ ] **Phone test (Hasibur + one more phone): run the backend phone test script (§4.5).** It combines the separate phone checks of B3-B8 (login and offline switch, real data, last seat on two phones, live updates, waitlist promotion, requests, admin tools, accounts and special consideration).
+- [x] Screenshots of every screen: `tool/screenshots/screenshots_test.dart` signs in as every role on the demo data (the same data as the seed) and saves 49 PNGs (1080 x 2220, a 360 x 740 phone at 3x, real fonts, icons and shadows) to `dist/screenshots/`. Run again after any screen change: `flutter test tool/screenshots/screenshots_test.dart`. Also covers §3.3.
+- [x] The screenshots found a font slip: chip labels (filters, semester chips, FAQ suggestions, course tools), the role selector and the "Proceed to Advising" button set a text style without the app font, so on a phone they showed Roboto instead of Poppins. Fixed (chip theme, two buttons). The login role selector also broke "Instructor" over two lines on a 360 dp phone with the app font; it now hides its icons when the card is narrower than 340 dp.
+- [x] Viva guide: `docs/EDU_Advising_Backend_Viva_Guide.pdf` (not in the repository, like the frontend guide; share the PDF in the group). Login and roles, data model (ER diagram), the enrolment transaction and seat protection, Security Rules, CRUD screens, live updates, Spark-plan limits, the two-phone demo, practice questions.
+- [x] This file updated: steps, test counts, limits, §4.5.
+- [x] Committed without any AI co-author line (checked before the push).
+- Done when: the phone test passes. The documents are ready for the report (12 Dec) and the viva (13 Dec).
 
 ### 4.4 Spark-plan limits (say these honestly in the viva)
 - No push notifications to a closed app (needs Cloud Functions); notifications appear inside the app, live.
@@ -673,6 +677,50 @@ Notes for Phase 4:
 - Screens only know `ApiService` and `ApiException` / `ConflictException`. Keep the user-facing messages the same.
 - Spark free limits (50,000 reads and 20,000 writes a day) are enough for the demo; seeding uses about 2,000 writes.
 - Never commit the service-account key, and never put any secret key in the app.
+
+### 4.5 Backend phone test script (B10)
+
+One script for all the phone checks of B3-B8, run with the final `dist/EDU-Advising.apk` on Firebase. Two Android phones with internet: **phone A** and **phone B**. The password of every account is the demo password (ask Hasibur). Note anything wrong with a screenshot.
+
+Before you start, the database must be fresh: Claude reset it on 04 Dec. If anybody used the app since, reset it again (B2: `node seed.mjs --reset`). Reset it once more after the test, so the demo starts clean.
+
+**1. Login, session, offline switch (B3)**, phone A
+1. Sign in as `233000001`, then `TRINA`, `Dr. MK` and `admin` (log out in between). Each opens its own home screen; `Dr. MK` has the Dean tab.
+2. A wrong password says "Wrong username or password." `233000001` under **Instructor** says "No instructor account found for ...".
+3. Sign in as `233000001`, close the app completely (swipe it away), open it again: still signed in. Log out.
+4. Flight mode on. Long-press the EDU logo: the "Offline demo" label appears. Sign in as `233000001` with any password; Start advising works. Long-press the logo again (back to Firebase), flight mode off.
+
+**2. Real data (B4)**, phone A as `233000001`
+1. Menu -> every page shows data: Transcript (CGPA 3.17), Finance summary (Tk 41,600 paid), My classes, Class routine, Exam routine, Notice board.
+2. Profile -> edit the phone number -> Save. Close and reopen the app: the change is still there.
+
+**3. Last seat, live seats, waitlist (B5, B8)**, both phones
+1. Phone A as `Dr. MK`: Dean tab -> Seats of any section -> type `CSE 459` -> CSE 459.4 -> set the seats to **enrolled + 1** (one free seat). Log out.
+2. Phone A as `233000001`, phone B as `233000003`. Both: Start advising -> Proceed -> **Section 4** -> **Select all**.
+3. Count "3, 2, 1" and both press **Confirm**, then Confirm in the dialog, at the same moment.
+   - Expected: exactly one phone says "Advising confirmed"; the other says "CSE 459.4 is full" (it is the whole selection: nothing was enrolled).
+   - If one phone was clearly faster, the other shows CSE 459.4 as **FULL** within a few seconds without being touched: that is the live update.
+4. The phone that lost: tap **Join waitlist** on CSE 459.4 -> Waitlist tab shows position #1.
+5. The phone that won: log out, sign in as `Dr. MK` -> Students -> the winner's ID -> Start advising for this student -> drop CSE 459.4.
+6. Within a few seconds, on the waiting phone: the Waitlist tab is empty, the bell shows a new notification, My classes lists CSE 459.4.
+
+**4. Live notices and requests (B6, B8)**, both phones
+1. Phone B as `233000006`, left open on Home. Phone A as `admin`: Content -> New notice -> post it. Phone B, untouched: the bell count goes up and the notice shows NEW.
+2. Phone A: log out, sign in as `TRINA`, open the Requests tab.
+3. Phone B: Advising -> Extra course -> Sem 10 -> a CSE 463 section -> Request -> reason -> Send (if a clash alert appears, Take anyway). Phone A shows the request at once.
+4. Phone A approves it. Phone B: a notification; My classes lists CSE 463 as Extra.
+
+**5. Instructor, Dean and Administrator (B6)**: run those parts of the phone test script (§3.1) on Firebase. Every action appears in the audit log (Dean panel and Administrator Audit tab).
+
+**6. Accounts, payments, special consideration (B7)**
+1. Phone A as `admin`: Accounts -> Add student (a new ID, for example `233000013`, and a password) and Add faculty (a new short form). Sign in with each on phone B.
+2. Delete the new faculty account: its login is refused. Create it again with the same short form: the old password works.
+3. Accounts -> `233000004` -> Add payment until dues are 0: the student becomes Cleared (and gets a notification).
+4. Phone B as `233000009` (not cleared): Start advising -> Apply for special consideration -> comment -> Send. Phone A: Clearance -> Special consideration applications -> Approve. Phone B can now advise.
+
+**7. Look**: rotate the phone and turn on a large system font on one screen of each role; nothing is cut off.
+
+Done when every step behaves as written. Record the result (date, phones, anything wrong) in B10.
 
 ---
 
@@ -731,6 +779,8 @@ Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for spe
 - Installed the Android SDK on this laptop at `C:\AndroidSdk` (command-line tools, platform-tools, Android 36, build-tools 36.0.0, NDK 28.2.13676358); builds use `C:\Program Files\Java\jdk-23`.
 - Rebuilt `dist/EDU-Advising.apk` (universal, Android 7.0+, 60 MB). Not yet run on a device.
 - Committed and pushed as `5503f2a`. The first push (`f63bff3`) had a `Co-Authored-By: Claude` line, which made "claude" appear under Contributors on GitHub; the message was reworded and force-pushed (same code), then an empty `Refresh` commit (`bbfee67`) was pushed. GitHub's API and Insights -> Contributors now show only HasibOp; the sidebar box on the repository page is cached by GitHub and may still show "claude" for a while (ask GitHub Support if it stays).
+
+**04 Dec 2026** (`E:\edu_advising`): the backend, steps B1-B10 (Phase 4): Firebase project, seed, login, reads, advising transactions, requests and admin tools, accounts and special consideration, live updates, full Security Rules with emulator and concurrency tests, screenshots of every screen, backend viva guide, final APK. 74 -> 172 Dart tests, plus 19 emulator tests. Not yet run on a phone (§4.5).
 
 ## Rules for AI assistants on this repository
 

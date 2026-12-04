@@ -103,7 +103,7 @@ class AppTheme {
         backgroundColor: Colors.white,
         selectedColor: AppColors.tint,
         side: const BorderSide(color: AppColors.border),
-        labelStyle: const TextStyle(color: AppColors.text, fontSize: 13),
+        labelStyle: const TextStyle(fontFamily: 'Poppins', color: AppColors.text, fontSize: 13),
         checkmarkColor: AppColors.primary,
       ),
       navigationBarTheme: NavigationBarThemeData(
