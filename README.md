@@ -181,7 +181,7 @@ firestore.indexes.json
 
 CSE 464, Fall 2026, East Delta University. Course teacher: Promila Haque.
 
-- Muhammad Anamur Rashid
 - Mohammad Hasibur Rashid
+- Muhammad Anamur Rashid
 - Jannatul Nayeem Sumi
 - Tarin Sultana Ishpa
