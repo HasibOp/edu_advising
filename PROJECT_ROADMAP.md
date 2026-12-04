@@ -29,7 +29,7 @@ Status labels:
 | 0 | Tooling and project setup | n/a | DONE |
 | 1 | Real university data in the app | n/a | DONE (4 lab sections have no time, see Phase 1) |
 | 2 | Frontend, all screens on dummy data (Plan §17 Phase A) | **01 Nov 2026** | DONE |
-| 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code and screenshots done; phone test and data spot-check remain (§3) |
+| 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code, screenshots and data check done; phone test remains (§3) |
 | 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | DONE in code (B1-B10, 04 Dec); the phone test (§4.5) remains |
 | 5 | Report, demo video, viva (Plan §17 Phase C) | **12-13 Dec 2026** | IN PROGRESS: report drafted (team fills 2 parts), video script ready, viva guides ready; recording TODO |
 
@@ -46,7 +46,8 @@ Facts from the plan (Plan §1, §13):
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 04 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet** (§4.5).
 - Screenshots of every screen: `dist/screenshots/` (49 PNGs, `tool/screenshots/screenshots_test.dart`).
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`).
-- What is left is manual: the phone tests (§3.1, §4.5), the data spot-check (§3.2), the report, video and viva (Phase 5).
+- The data in the app was checked against the source documents on 04 Dec (§3.2): routine and exam routine match exactly; the offer list follows the 26 Oct version.
+- What is left is manual: the phone tests (§3.1, §4.5), the report, video and viva (Phase 5).
 
 ### Pending work, in order
 
@@ -54,7 +55,7 @@ Facts from the plan (Plan §1, §13):
 |---|---|---|---|
 | 1 | Install `dist/EDU-Advising.apk` (rebuilt 03 Dec) on at least two real Android phones and run the phone test script (§3.1) | TBD | Nothing was tested on a real device. This is the biggest open risk; the 01 Nov frontend date has passed |
 | 2 | Get the latest `main` on every laptop before working. Anyone who pulled commit `f63bff3` must run `git fetch` then `git reset --hard origin/main` (commit or copy local work first) | Everyone | `main` was force-pushed on 03 Dec (commit `f63bff3` replaced by `5503f2a`, same code) |
-| 3 | Spot-check routine, exam routine and offer list against the source PDFs, semesters 4, 10 and 11 (§3.2) | TBD | Plan §19 requires it |
+| 3 | ~~Spot-check routine, exam routine and offer list against the source PDFs (§3.2)~~ DONE 04 Dec: all semesters checked, nothing to fix | - | Plan §19 |
 | 4 | Fill the 4 lab sections that have no time (§Phase 1) | TBD | They show "TBA" |
 | 5 | ~~Take a screenshot of every screen for the report (§3.3)~~ DONE 04 Dec: `dist/screenshots/` | - | Plan §17 step 12 |
 | 6 | Answer the open decisions (§ Open decisions) | Team | Faculty contact data; class times of the 4 "TBA" lab sections |
@@ -189,7 +190,7 @@ python tool/generate_data.py
 
 | File | Content | Source | Status |
 |---|---|---|---|
-| `lib/data/offer_data.dart` (`kOffer`) | 11 semesters, courses, titles, credits, sections and seats (including split labs such as PHY 102.1 + .11) | CSE Course Offer List & Section Structures, Fall 2026 (.md) | DONE |
+| `lib/data/offer_data.dart` (`kOffer`) | 11 semesters, courses, titles, credits, sections and seats (including split labs such as PHY 102.1 + .11) | CSE Course Offer List & Section Structures, Fall 2026 (.md, version of 26 Oct; the .pdf beside it is the older 19 Sep version) | DONE |
 | `lib/data/routine_data.dart` (`kRoutine`, `kDays`) | 667 class slots (theory and lab, CSE and EEE), Saturday to Thursday | CSE & EEE All Semesters, Fall 2026 Routine (.docx) | DONE |
 | `lib/data/exam_data.dart` (`kExam`) | CSE final exams, Day 1-8, semesters 1-11 | same .docx, exam table | DONE |
 | `lib/data/faculty_data.dart` (`kFaculty`) | 55 faculty, full name and short form | same .docx, faculty table | DONE |
@@ -204,7 +205,7 @@ Notes:
 - Typo fixed in the source: Semester 10 Section 7 listed `CSE 466.6`; it is treated as `CSE 466.7`.
 - **Sections with no class time ("TBA")**:
   - Project courses: CSE 242, 342, 464, 466 and Section 5 of Semester 1.
-  - **Four second lab parts that the routine .docx does not list:** EEE 112.6, CSE 212.6, EEE 214.8 and CSE 312.5. This is a gap in the source document; check it (§3.2).
+  - **Four second lab parts that the routine .docx does not list:** EEE 112.6, CSE 212.6, EEE 214.8 and CSE 312.5. This is a gap in the source document: confirmed on 04 Dec that the routine has no class for them (§3.2). Their times are Open decision 2.
 - **Split labs**: 114 course sections have two or three parts (for example PHY 102.1 with 24 seats plus PHY 102.11 with 8 seats). A student is placed in the first part that still has a seat. Often both parts run at the same time in different rooms.
 - Prerequisites: courses with a blank prerequisite cell in the catalog (labs, for example) have none. CSE 464 and CSE 466 have none by decision (the catalog names CSE 445 and CSE 227, which exist nowhere).
 - Seat usage in the demo is simulated; room capacity is theory 35, lab 28.
@@ -346,7 +347,7 @@ Plan §19 checklist:
 | Not cleared blocks advising; Give/Revoke | "not cleared students cannot advise ...", "Revoke makes a cleared student Not cleared ..." | DONE |
 | Clash alert (class time, exam day); accepting keeps the course; going back saves nothing; no credit limit | `advising_flow_test.dart`, `widget_smoke_test.dart`, `advising_rules_test.dart` | DONE |
 | Closed window blocks actions | "closed windows block advising and extra requests", "staff advising respects the advising windows" | DONE |
-| Data matches the PDFs (11 semesters, exams Day 1-8) | `data_test.dart` checks structure | PARTIAL: a person must spot-check (§3.2) |
+| Data matches the PDFs (11 semesters, exams Day 1-8) | `data_test.dart` checks structure; full comparison with the sources on 04 Dec (§3.2) | DONE |
 | PDF is one semester only | "exam routine PDF needs one semester" (button disabled on All) | DONE |
 | Concurrency: 50 requests, exactly as many as seats; double tap safe | `concurrency_test.dart` (offline demo), `tool/rules_test/concurrency.test.mjs` (Firestore emulator, real rules: 35 of 50), live check (4 phones, 1 seat), "a duplicate tap cannot enrol twice" | DONE |
 | Works on a real phone | n/a | **NOT TESTED** (§3.1) |
@@ -366,10 +367,16 @@ Known issues from the old demo (Plan §20), all avoided:
 | # | Task | Owner | Status | Done when |
 |---|---|---|---|---|
 | 3.1 | Install `dist/EDU-Advising.apk` on at least two real phones and run the phone test script below | TBD | **TODO** | No crash; notes and screenshots saved |
-| 3.2 | Spot-check the routine, exam routine and offer list in the app against the source PDFs: at least semesters 4, 10 and 11 (Plan §19). Also check the 4 lab sections with no time (Phase 1) | TBD | **TODO** | Mismatches fixed in `resources/` and regenerated |
+| 3.2 | Spot-check the routine, exam routine and offer list in the app against the source PDFs: at least semesters 4, 10 and 11 (Plan §19). Also check the 4 lab sections with no time (Phase 1) | Claude | **DONE** (04 Dec) | All 11 semesters checked, not just 3; results below |
 | 3.3 | Take screenshots of every screen for the report (Plan §17 step 12) | Claude | **DONE** (04 Dec) | `dist/screenshots/`, 49 PNGs from `tool/screenshots/screenshots_test.dart` (B10) |
 | 3.4 | Commit and push the work of 26-28 Oct (§1) | Hasibur | **DONE** (28 Oct) | `git log` on GitHub shows it |
 | 3.5 | Optional: tests for "reason required" and "no Drop button" | - | **DONE** (28 Oct) | Tests pass |
+
+Data check of 04 Dec 2026 (§3.2). An independent script read the sources again (the routine .docx rendered to PDF by Word, read by text position; the offer list PDF by text) and compared them with the generated Dart files, row by row:
+- **Routine:** all 667 classes match (day, theory or lab, time, room, section, teacher). Nothing is missing and nothing is extra.
+- **Exam routine:** all 11 CSE semesters match (course on each of Day 1-8).
+- **The 4 "TBA" lab parts** (EEE 112.6, CSE 212.6, EEE 214.8, CSE 312.5) are really not in the routine: Open decision 2 stays open.
+- **Offer list:** the app matches the .md it is generated from, in all 11 semesters. The .pdf in `resources/pdfs/` is an older version (19 Sep; the .md is 26 Oct) and differs in semesters 7, 8, 10 and 11: seat counts (for example Semester 10 has 28 seats per section in the .md, 32 in the PDF; Semester 11 has 22 against 25), CSE 242 Web Development in Semester 7 (only in the .md), and MATH 301 with 6 sections (5 in the PDF). The PDF also lists CSE 316.2 and CSE 312.2 twice where the .md has .3. Semesters 1-6 and 9 are the same in both. **Team decision (04 Dec): the 26 Oct .md is the official version; the app stays as it is.**
 | 3.6 | Optional: a student "Apply for special consideration" button, if the team wants it | Team | DECISION | Decision recorded here |
 | - | Prerequisites from the catalog, deposit form link, staff windows, PDF screens, credit limit, clash alerts, layout fixes | - | DONE (27 Oct) | - |
 | - | Project on GitHub | - | DONE | `HasibOp/edu_advising` |
@@ -744,6 +751,8 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 
 Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for special consideration; window dates stay informational; Claude builds the backend and the team learns it from a viva guide.
 
+Answered on 04 Dec 2026 (recorded in Phase 3, §3.2): the offer list of 26 Oct (.md) is the official one, not the older PDF of 19 Sep.
+
 1. Real faculty emails, phones and positions (Plan §21 item 3). Until then the directory shows "Not provided".
 2. The 4 lab sections with no time in the routine (EEE 112.6, CSE 212.6, EEE 214.8, CSE 312.5): what are their class times?
 3. The routine names 25 teachers who are not in the faculty list (for example AAF1, AAF2, AAF3, AZMAIN, FARIA), so they have no login. Should they get faculty accounts (name and short form needed), or stay as they are (the Dean handles their sections)?
@@ -783,6 +792,8 @@ Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for spe
 - Committed and pushed as `5503f2a`. The first push (`f63bff3`) had a `Co-Authored-By: Claude` line, which made "claude" appear under Contributors on GitHub; the message was reworded and force-pushed (same code), then an empty `Refresh` commit (`bbfee67`) was pushed. GitHub's API and Insights -> Contributors now show only HasibOp; the sidebar box on the repository page is cached by GitHub and may still show "claude" for a while (ask GitHub Support if it stays).
 
 **04 Dec 2026** (`E:\edu_advising`): the backend, steps B1-B10 (Phase 4): Firebase project, seed, login, reads, advising transactions, requests and admin tools, accounts and special consideration, live updates, full Security Rules with emulator and concurrency tests, screenshots of every screen, backend viva guide, final APK. 74 -> 172 Dart tests, plus 19 emulator tests. Not yet run on a phone (§4.5).
+- Phase 5: project report (.docx and PDF) and demo video script drafted in `docs/` (not in git).
+- Data check (§3.2): routine (667 classes) and exam routine (11 semesters) match the source exactly; the offer list follows the 26 Oct .md, which the team confirmed as the official version. No data changed.
 
 ## Rules for AI assistants on this repository
 
