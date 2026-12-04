@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -537,13 +538,41 @@ class FirebaseApiService implements ApiService {
   /// Runs [body] inside one Firestore transaction (see [AdvisingTransaction]):
   /// Firestore repeats it with fresh data when another phone changed the same
   /// documents meanwhile; nothing is written when a check fails.
-  Future<T> _advising<T>(Future<T> Function(AdvisingTransaction t) body) =>
-      _guard(() => _db.runTransaction((tx) async {
-            final t = AdvisingTransaction(_db, tx);
-            final result = await body(t);
-            t.commit();
-            return result;
-          }));
+  ///
+  /// When many phones change the same section at the same moment, Firestore
+  /// gives up after its own retries ("aborted", or "failed-precondition":
+  /// the section changed since it was read) or refuses a commit that was
+  /// checked against an older seat count (the rules see the newer one). The
+  /// whole transaction then runs again with fresh data, so the student sees
+  /// the real answer ("... is full") instead of an error; a real refusal
+  /// stays refused.
+  Future<T> _advising<T>(Future<T> Function(AdvisingTransaction t) body) => _guard(() async {
+        for (var attempt = 1;; attempt++) {
+          try {
+            return await _db.runTransaction((tx) async {
+              final t = AdvisingTransaction(_db, tx);
+              final result = await body(t);
+              t.commit();
+              return result;
+            });
+          } on FirebaseException catch (e) {
+            final busy = const {'permission-denied', 'aborted', 'failed-precondition'}.contains(e.code);
+            if (!busy) rethrow;
+            if (attempt >= contentionAttempts) {
+              // A refusal that stays after every retry is a real one.
+              if (e.code == 'permission-denied') rethrow;
+              throw const ApiException(
+                  'Many students are advising at this moment. Please try again.');
+            }
+            await Future<void>.delayed(
+                Duration(milliseconds: 50 * attempt + _random.nextInt(100 * attempt)));
+          }
+        }
+      });
+
+  /// How often one advising action runs when Firestore reports contention.
+  static const int contentionAttempts = 6;
+  static final Random _random = Random();
 
   /// The first students waiting for a section, found before the transaction
   /// (a transaction cannot run queries); each one is read again inside it.

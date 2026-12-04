@@ -1,27 +1,51 @@
 rules_version = '2';
 
-// EDU Advising - Firestore Security Rules.
-// Steps B3-B7: only real app accounts may read; writes are open only where listed below.
-// Anyone can create a bare login with the app's public key, but only the seed
-// script and the Administrator create users/{uid} documents, so a bare login
-// gets nothing. Each later step opens exactly the writes it needs; the full
-// rules (roles, seats, clearance, windows) come in step B9.
+// EDU Advising - Firestore Security Rules (backend step B9, the full set).
+//
+// The app runs every check inside a Firestore transaction; these rules run
+// the important ones again on Google's servers, where the app cannot skip
+// them. Anything not allowed below is refused.
+//
+// - Only real app accounts (a users/{uid} profile that is not disabled) read
+//   anything. Anyone can make a bare login with the app's public key, but only
+//   the seed script and the Administrator write users/{uid}.
+// - Students read only their own records; faculty, the Dean and the
+//   Administrator read all students.
+// - Seats: a student takes a seat only together with their own enrolment in
+//   the same write, one seat per section, never above capacity, and only when
+//   the window is open, they are cleared, the section is of their semester,
+//   matches their section lock and they passed the prerequisites. Faculty
+//   change only their own sections (the Dean any), seats stay between the
+//   enrolment and the room capacity, and every enrolment or drop by staff is
+//   written together with its seat change.
+// - Audit entries: create only, in the writer's own name, with the server
+//   time; nobody can edit or delete them.
+//
+// Rules can read at most 20 documents per transaction. A student's "Select
+// all" of 7 courses needs 17: the profile, the windows, the student, and one
+// read per section in each direction. That is why each changed seat carries
+// `lastAt` (the server time of the write): one read proves the seat and the
+// enrolment were written together.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ------------------------------------------------------------ helpers
 
     function signedIn() {
       return request.auth != null;
     }
 
-    function profile() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    function docPath(p) {
+      return path('/databases/' + database + '/documents/' + p);
     }
 
-    // A signed-in login that has an active app account.
+    // The signed-in user's profile. A missing profile makes every rule false.
+    function profile() {
+      return get(docPath('users/' + request.auth.uid)).data;
+    }
+
     function isMember() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && profile().disabled != true;
+      return signedIn() && profile().disabled != true;
     }
 
     function me() {
@@ -37,6 +61,10 @@ service cloud.firestore {
       return isMember() && profile().role == 'instructor';
     }
 
+    function isDean() {
+      return isStaff() && profile().isDean == true;
+    }
+
     function isAdmin() {
       return isMember() && profile().role == 'admin';
     }
@@ -45,12 +73,58 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
 
-    // Login reads its own profile (needed to check the role and the disabled flag).
-    // B7: the Administrator opens student and faculty accounts (never another
+    function canAdvise(student) {
+      return student.clearanceStatus in ['cleared', 'special'];
+    }
+
+    // Faculty manage the sections they teach; the Dean all of them.
+    function ownsSection(section) {
+      return isDean() || profile().shortName in section.facultyShorts;
+    }
+
+    // The part numbers of a section as map keys ("1", "11"); at most 3 parts.
+    function partKey(section, i) {
+      return string(section.partOrder[i]);
+    }
+
+    function partFull(section, i) {
+      return section.parts[partKey(section, i)].enrolled >= section.parts[partKey(section, i)].capacity;
+    }
+
+    function isFull(section) {
+      return partFull(section, 0)
+        && (section.partOrder.size() < 2 || partFull(section, 1))
+        && (section.partOrder.size() < 3 || partFull(section, 2));
+    }
+
+    // One part after a staff change: seats between 0 and capacity; a new
+    // capacity not above the room (some seeded labs already are; they may
+    // only go down).
+    function partOk(before, after) {
+      return after.enrolled >= 0
+        && after.enrolled <= after.capacity
+        && after.roomCapacity == before.roomCapacity
+        && (after.capacity == before.capacity || after.capacity <= after.roomCapacity);
+    }
+
+    function partOkAt(before, after, i) {
+      return partOk(before.parts[partKey(before, i)], after.parts[partKey(before, i)]);
+    }
+
+    function partsOk(before, after) {
+      return after.parts.keys().hasOnly(before.parts.keys())
+        && partOkAt(before, after, 0)
+        && (before.partOrder.size() < 2 || partOkAt(before, after, 1))
+        && (before.partOrder.size() < 3 || partOkAt(before, after, 2));
+    }
+
+    // ------------------------------------------------------------ accounts
+
+    // Login reads its own profile; the Administrator reads all.
+    // The Administrator opens student and faculty accounts (never another
     // Administrator or a Dean), renames them and disables a deleted account.
-    // Reusing a deleted username keeps its username, key and role.
     match /users/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
       allow create: if isAdmin()
         && request.resource.data.role in ['student', 'instructor']
         && request.resource.data.isDean == false
@@ -61,26 +135,46 @@ service cloud.firestore {
         && changedOnly(['name', 'shortName', 'disabled']);
     }
 
-    // B7: username -> login, written by the Administrator with a new account.
+    // username -> login; a username keeps its role.
     match /usernames/{key} {
+      allow read: if isAdmin();
       allow create, update: if isAdmin()
         && request.resource.data.role in ['student', 'instructor']
         && (resource == null || resource.data.role == request.resource.data.role);
     }
 
-    // B4: a student edits only their own contact details and photo.
-    // B5: the advising transaction keeps the course list and the section lock
-    // up to date (the student for themselves; faculty and the Dean for anyone).
+    match /faculty/{key} {
+      allow read: if isMember();
+      allow create, update: if isAdmin() && request.resource.data.key == key;
+      allow delete: if isAdmin() && key != 'DRMK';
+    }
+
+    // ------------------------------------------------------------ students
+
     match /students/{studentId} {
+      allow read: if (isStudent() && me() == studentId) || isStaff() || isAdmin();
+
+      // A student edits only their own contact details and photo.
       allow update: if isStudent()
         && me() == studentId
         && changedOnly(['phone', 'email', 'presentAddress', 'emergencyContact', 'photoUrl'])
         && (!('photoUrl' in request.resource.data) || request.resource.data.photoUrl.size() < 420000);
-      allow update: if (isStaff() || (isStudent() && me() == studentId))
-        && changedOnly(['activeEnrollments', 'lockedGroup']);
-      // B6: the Administrator gives, revokes or sets special clearance.
-      // B7: and edits the profile and the fee totals; creates and deletes accounts.
-      // The course list, results and photo are never edited by hand.
+
+      // A student's own enrolment adds courses (students never drop) and
+      // sets the section lock once. The enrolment rule checks the rest.
+      allow update: if isStudent()
+        && me() == studentId
+        && changedOnly(['activeEnrollments', 'lockedGroup'])
+        && request.resource.data.activeEnrollments.diff(resource.data.activeEnrollments).removedKeys().size() == 0
+        && request.resource.data.activeEnrollments.diff(resource.data.activeEnrollments).changedKeys().size() == 0
+        && (resource.data.lockedGroup == null
+            || request.resource.data.lockedGroup == resource.data.lockedGroup);
+
+      // Faculty and the Dean add and drop courses for any student.
+      allow update: if isStaff() && changedOnly(['activeEnrollments', 'lockedGroup']);
+
+      // The Administrator edits the profile, fee totals and clearance (never
+      // the course list, results or CGPA), creates and deletes accounts.
       allow update: if isAdmin()
         && changedOnly(['clearanceStatus', 'clearanceType', 'specialConsideration',
                         'name', 'semesterNo', 'batch', 'dept', 'phone', 'email', 'dob',
@@ -92,21 +186,180 @@ service cloud.firestore {
       allow delete: if isAdmin()
         && (!('activeEnrollments' in resource.data) || resource.data.activeEnrollments.size() == 0);
 
-      // B7: fee summary and payments (and clean-up of a deleted account).
+      // Transcript, fee summary and payments.
       match /{sub}/{docId} {
+        allow read: if (isStudent() && me() == studentId) || isStaff() || isAdmin();
         allow write: if isAdmin() && sub in ['finance', 'payments', 'transcript'];
       }
     }
 
-    // B7: faculty accounts (the Dean's record is never deleted).
-    match /faculty/{key} {
-      allow create, update: if isAdmin() && request.resource.data.key == key;
-      allow delete: if isAdmin() && key != 'DRMK';
+    // ------------------------------------------------------------ sections
+
+    match /sections/{sectionId} {
+      allow read: if isMember();
+
+      // A student takes one seat, in the part of their own new enrolment,
+      // written in this same request (the enrolment rule checks the rest).
+      allow update: if isStudent() && changedOnly(['parts']) && takesSeat(sectionId);
+
+      // Faculty (own sections) and the Dean: seats and capacity within bounds.
+      allow update: if isStaff()
+        && ownsSection(resource.data)
+        && changedOnly(['parts'])
+        && partsOk(resource.data, request.resource.data);
+
+      // Administrator course tools: add or rename a course, open or close a section.
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() && changedOnly(['title', 'credits']);
     }
 
-    // B7: special consideration. A Not cleared student applies (one comment,
-    // server time); withdraws while pending; the Administrator decides.
+    function takesSeat(sectionId) {
+      let e = getAfter(docPath('enrollments/' + me() + '_' + sectionId)).data;
+      let n = string(e.sectionNo);
+      let before = resource.data.parts[n];
+      let after = request.resource.data.parts[n];
+      return e.status == 'enrolled'
+        && e.createdAt == request.time
+        && request.resource.data.parts.diff(resource.data.parts).affectedKeys().hasOnly([n])
+        && after.enrolled == before.enrolled + 1
+        && after.enrolled <= before.capacity
+        && after.capacity == before.capacity
+        && after.roomCapacity == before.roomCapacity
+        && after.lastAt == request.time;
+    }
+
+    // ------------------------------------------------------------ enrolments
+
+    // IDs are {studentId}_{sectionId}, so a double tap cannot enrol twice.
+    match /enrollments/{enrollmentId} {
+      allow read: if isStaff() || isAdmin()
+        || (isStudent() && (resource == null
+            ? enrollmentId.split('_')[0] == me()
+            : resource.data.studentId == me()));
+      allow create, update: if isStudent() && studentEnrols(enrollmentId);
+      allow create, update: if isStaff() && staffEnrolsOrDrops(enrollmentId);
+    }
+
+    // A student's own regular enrolment (extra courses go through a request).
+    function studentEnrols(enrollmentId) {
+      let e = request.resource.data;
+      let section = getAfter(docPath('sections/' + e.sectionId)).data;
+      let student = getAfter(docPath('students/' + me())).data;
+      let n = string(e.sectionNo);
+      return enrollmentId == me() + '_' + e.sectionId
+        && e.studentId == me()
+        && e.byUser == me()
+        && e.status == 'enrolled'
+        && e.type == 'regular'
+        && e.createdAt == request.time
+        && (resource == null || resource.data.status != 'enrolled')
+        && e.courseCode == section.courseCode
+        && e.semesterNo == section.semesterNo
+        && e.groupNo == section.groupNo
+        && n in section.parts
+        // the seat was taken in this same write (the section rule checked +1)
+        && section.parts[n].lastAt == request.time
+        && get(docPath('settings/windows')).data.regularOpen == true
+        && canAdvise(student)
+        && section.semesterNo == student.semesterNo
+        && student.lockedGroup == section.groupNo
+        && e.sectionId in student.activeEnrollments
+        && student.passedCourses.hasAll(section.prereqs);
+    }
+
+    // Faculty (own sections) and the Dean enrol (advising, approved request,
+    // waitlist promotion) or drop; each together with its seat change.
+    function staffEnrolsOrDrops(enrollmentId) {
+      let e = request.resource.data;
+      let section = getAfter(docPath('sections/' + e.sectionId)).data;
+      let n = string(e.sectionNo);
+      return enrollmentId == e.studentId + '_' + e.sectionId
+        && ownsSection(section)
+        && e.courseCode == section.courseCode
+        && e.semesterNo == section.semesterNo
+        && e.groupNo == section.groupNo
+        && n in section.parts
+        && section.parts[n].lastAt == request.time
+        && ((e.status == 'enrolled'
+              && (resource == null || resource.data.status != 'enrolled')
+              && e.createdAt == request.time)
+            || (e.status == 'dropped'
+              && resource != null
+              && resource.data.status == 'enrolled'
+              && changedOnly(['status', 'droppedBy', 'droppedAt'])
+              && e.droppedBy == me()
+              && e.droppedAt == request.time));
+    }
+
+    // ------------------------------------------------------------ waitlist
+
+    // IDs are {studentId}_{sectionId}; the server time decides the order.
+    // Everyone signed in reads the queues (positions need the other entries).
+    match /waitlist/{entryId} {
+      allow read: if isMember();
+      allow create: if isStudent() && joinsWaitlist(entryId);
+      allow delete: if isStaff() || isAdmin() || (isStudent() && entryId.split('_')[0] == me());
+    }
+
+    function joinsWaitlist(entryId) {
+      let w = request.resource.data;
+      let section = get(docPath('sections/' + w.sectionId)).data;
+      let student = get(docPath('students/' + me())).data;
+      return w.studentId == me()
+        && entryId == me() + '_' + w.sectionId
+        && w.createdAt == request.time
+        && get(docPath('settings/windows')).data.regularOpen == true
+        && canAdvise(student)
+        && section.semesterNo == student.semesterNo
+        && isFull(section)
+        && !(w.sectionId in student.activeEnrollments)
+        && (student.lockedGroup == null || student.lockedGroup == section.groupNo);
+    }
+
+    // ------------------------------------------------------------ requests
+
+    // Extra-course requests, ID {studentId}_{course}_{ADD|DROP}. The student
+    // sends (extra window open, cleared, the section's real teachers) and
+    // withdraws while pending; faculty and the Dean decide.
+    match /extraRequests/{requestId} {
+      allow read: if isStaff() || isAdmin()
+        || (isStudent() && (resource == null
+            ? requestId.split('_')[0] == me()
+            : resource.data.studentId == me()));
+      allow create, update: if isStudent()
+        && sendsRequest(requestId)
+        && (resource == null || resource.data.status in ['withdrawn', 'rejected', 'approved', 'enrolled']);
+      allow update: if isStudent()
+        && resource.data.studentId == me()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'withdrawn'
+        && changedOnly(['status', 'decidedAt']);
+      allow update: if isStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected', 'enrolled']
+        && changedOnly(['status', 'decidedBy', 'facultyComment', 'decidedAt']);
+    }
+
+    function sendsRequest(requestId) {
+      let r = request.resource.data;
+      let section = get(docPath('sections/' + r.sectionId)).data;
+      let student = get(docPath('students/' + me())).data;
+      return r.studentId == me()
+        && requestId.split('_')[0] == me()
+        && r.status == 'pending'
+        && r.createdAt == request.time
+        && r.kind in ['add', 'drop']
+        && r.courseCode == section.courseCode
+        && r.facultyShorts == section.facultyShorts
+        && get(docPath('settings/windows')).data.extraOpen == true
+        && canAdvise(student)
+        && (r.kind == 'drop' || section.semesterNo != student.semesterNo);
+    }
+
+    // Special consideration. A Not cleared student applies (one comment,
+    // server time), withdraws while pending; the Administrator decides.
     match /specialRequests/{requestId} {
+      allow read: if isAdmin() || (isStudent() && resource.data.studentId == me());
       allow create: if isStudent()
         && request.resource.data.studentId == me()
         && request.resource.data.status == 'pending'
@@ -115,7 +368,7 @@ service cloud.firestore {
         && request.resource.data.decidedAt == null
         && request.resource.data.keys().hasOnly(['studentId', 'studentName', 'comment', 'status',
                                                  'createdAt', 'decidedBy', 'adminComment', 'decidedAt'])
-        && get(/databases/$(database)/documents/students/$(me())).data.clearanceStatus == 'notCleared';
+        && get(docPath('students/' + me())).data.clearanceStatus == 'notCleared';
       allow update: if isStudent()
         && resource.data.studentId == me()
         && resource.data.status == 'pending'
@@ -129,91 +382,44 @@ service cloud.firestore {
         && changedOnly(['status', 'decidedBy', 'adminComment', 'decidedAt']);
     }
 
-    // B5: seat counters (students when enrolling; faculty and the Dean also the capacity).
-    // B9 adds the full checks (a seat only together with an enrolment, never above capacity).
-    match /sections/{sectionId} {
-      allow update: if (isStudent() || isStaff()) && changedOnly(['parts']);
-      // B6: course tools (add or rename a course, open or close a section).
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() && changedOnly(['title', 'credits']);
-    }
+    // ------------------------------------------------------------ content
 
-    // B5: enrolment IDs are {studentId}_{sectionId}, so a double tap cannot enrol twice.
-    match /enrollments/{enrollmentId} {
-      allow create, update: if isStudent()
-        && request.resource.data.studentId == me()
-        && enrollmentId == me() + '_' + request.resource.data.sectionId
-        && request.resource.data.status == 'enrolled'
-        && request.resource.data.byUser == me();
-      allow create, update: if isStaff()
-        && enrollmentId == request.resource.data.studentId + '_' + request.resource.data.sectionId;
-    }
-
-    // B5: waitlist entry IDs are {studentId}_{sectionId}; the server time decides the order.
-    match /waitlist/{entryId} {
-      allow create: if isStudent()
-        && request.resource.data.studentId == me()
-        && entryId == me() + '_' + request.resource.data.sectionId
-        && request.resource.data.createdAt == request.time;
-      allow delete: if isStaff() || isAdmin() || (isStudent() && entryId.split('_')[0] == me());
-    }
-
-    // B6: extra-course requests, ID {studentId}_{course}_{ADD|DROP}. The student
-    // sends and withdraws (while pending); faculty and the Dean decide.
-    match /extraRequests/{requestId} {
-      allow create, update: if isStudent()
-        && request.resource.data.studentId == me()
-        && requestId.split('_')[0] == me()
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt == request.time
-        && (resource == null || resource.data.status == 'withdrawn' || resource.data.status == 'rejected'
-            || resource.data.status == 'approved' || resource.data.status == 'enrolled');
-      allow update: if isStudent()
-        && resource.data.studentId == me()
-        && resource.data.status == 'pending'
-        && request.resource.data.status == 'withdrawn'
-        && changedOnly(['status', 'decidedAt']);
-      allow update: if isStaff()
-        && resource.data.status == 'pending'
-        && request.resource.data.status in ['approved', 'rejected', 'enrolled']
-        && changedOnly(['status', 'decidedBy', 'facultyComment', 'decidedAt']);
-    }
-
-    // B6: advising windows (Administrator only).
+    // Windows, notices, FAQs: everyone reads, the Administrator writes.
     match /settings/{name} {
+      allow read: if isMember();
       allow write: if isAdmin();
     }
-
-    // B6: notices and FAQs (Administrator only: create, edit, delete).
     match /notices/{noticeId} {
+      allow read: if isMember();
       allow write: if isAdmin();
     }
     match /faqs/{faqId} {
+      allow read: if isMember();
       allow write: if isAdmin();
     }
 
-    // B5: audit entries are written by the person who acted, with the server time;
-    // a waitlist promotion is written by the faculty member whose action freed the seat.
-    match /auditLogs/{logId} {
-      allow create: if isMember()
-        && request.resource.data.timestamp == request.time
-        && (request.resource.data.actorId == me()
-            || (isStaff() && request.resource.data.action == 'WAITLIST_PROMOTE'));
+    // Routine, offer list, prerequisites, exams (written by the seed script only).
+    match /catalog/{name} {
+      allow read: if isMember();
+    }
+    match /courses/{code} {
+      allow read: if isMember();
     }
 
-    // B4: each user keeps their own list of read notices (document ID = username key).
+    // Each user keeps their own list of read notices (document ID = username key).
     match /noticeReads/{key} {
+      allow read: if isMember() && profile().key == key;
       allow create, update: if isMember()
         && profile().key == key
         && request.resource.data.keys().hasOnly(['ids'])
         && request.resource.data.ids is list;
     }
 
-    // B4: each user may only mark their own notifications as read.
-    // B5: faculty and the Dean notify students (added, dropped, waitlist seat).
-    // B6: the Administrator (clearance); a student only tells faculty about a new request.
-    // B7: and tells the Administrator about a special consideration application.
+    // Notifications: each user reads and marks only their own. Faculty, the
+    // Dean and the Administrator notify anyone; a student only tells faculty
+    // about a new request and the Administrator about an application.
     match /notifications/{id} {
+      allow read: if isMember() && resource.data.userId == me();
       allow create: if (isStaff() || isAdmin()
           || (isStudent() && request.resource.data.title == 'New extra course request')
           || (isStudent() && request.resource.data.title == 'Special consideration request'
@@ -221,13 +427,19 @@ service cloud.firestore {
         && request.resource.data.read == false
         && request.resource.data.createdAt == request.time;
       allow update: if isMember()
-        && resource.data.userId == profile().username
+        && resource.data.userId == me()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
     }
 
-    match /{document=**} {
-      allow read: if isMember();
-      allow write: if false;
+    // Audit log: create only, in the writer's own name, with the server time
+    // (a waitlist promotion is written by the faculty member whose action
+    // freed the seat). Faculty, the Dean and the Administrator read it.
+    match /auditLogs/{logId} {
+      allow read: if isStaff() || isAdmin();
+      allow create: if isMember()
+        && request.resource.data.timestamp == request.time
+        && (request.resource.data.actorId == me()
+            || (isStaff() && request.resource.data.action == 'WAITLIST_PROMOTE'));
     }
   }
 }

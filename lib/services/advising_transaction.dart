@@ -84,6 +84,8 @@ class AdvisingTransaction {
   final Map<String, CourseSection> _sections = {};
   final Map<String, Map<String, dynamic>> _sectionData = {};
   final Map<String, Set<int>> _changedParts = {};
+  final Map<String, Map<int, int>> _seatDelta = {};
+  final Map<String, Map<int, int>> _newCapacity = {};
   final List<void Function()> _writes = [];
 
   CollectionReference<Map<String, dynamic>> _col(String name) => _db.collection(name);
@@ -273,11 +275,17 @@ class AdvisingTransaction {
   }
 
   void _setPart(CourseSection section, int partNo, {int? enrolled, int? capacity}) {
+    final old = section.parts.firstWhere((p) => p.sectionNo == partNo);
     _sections[section.id] = section.copyWith(parts: [
       for (final p in section.parts)
         p.sectionNo == partNo ? p.copyWith(enrolled: enrolled, capacity: capacity) : p,
     ]);
     _changedParts.putIfAbsent(section.id, () => {}).add(partNo);
+    if (enrolled != null) {
+      final delta = _seatDelta.putIfAbsent(section.id, () => {});
+      delta[partNo] = (delta[partNo] ?? 0) + enrolled - old.enrolled;
+    }
+    if (capacity != null) _newCapacity.putIfAbsent(section.id, () => {})[partNo] = capacity;
   }
 
   /// Changes the seats of one part (the checks are done by the caller).
@@ -353,15 +361,24 @@ class AdvisingTransaction {
   void write(void Function(Transaction tx) action) => _writes.add(() => action(_tx));
 
   /// Sends every planned write. Call once, after all reads and checks.
+  ///
+  /// Seat counts change by +1 / -1 (an increment), never by writing a
+  /// number, so two phones that take seats at the same moment cannot
+  /// overwrite each other; the Security Rules check the result against the
+  /// newest count and the capacity. A new capacity is written only when the
+  /// seats were changed. Each changed part also gets `lastAt` (server time):
+  /// the rules use it to see that an enrolment or drop and its seat change
+  /// are written together, with one document read per section (a
+  /// transaction may make at most 20).
   void commit() {
     for (final MapEntry(key: id, value: parts) in _changedParts.entries) {
-      final s = current(id);
       _tx.update(_col('sections').doc(id), {
-        for (final p in s.parts)
-          if (parts.contains(p.sectionNo)) ...{
-            'parts.${p.sectionNo}.capacity': p.capacity,
-            'parts.${p.sectionNo}.enrolled': p.enrolled,
-          },
+        for (final n in parts) ...{
+          if (_seatDelta[id]?[n] case final delta? when delta != 0)
+            'parts.$n.enrolled': FieldValue.increment(delta),
+          if (_newCapacity[id]?[n] case final capacity?) 'parts.$n.capacity': capacity,
+          'parts.$n.lastAt': FieldValue.serverTimestamp(),
+        },
       });
     }
     for (final s in _students.values) {

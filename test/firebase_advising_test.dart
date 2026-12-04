@@ -51,6 +51,9 @@ void main() {
     final part = (await doc('sections/${s.id}'))['parts']['${s.parts.first.sectionNo}'] as Map;
     expect(part['enrolled'], s.parts.first.enrolled + 1);
     expect(part['roomCapacity'], isNotNull, reason: 'other part fields stay');
+    expect(part['capacity'], s.parts.first.capacity);
+    expect(part['lastAt'], isA<Timestamp>(),
+        reason: 'the rules see that seat and enrolment were written together');
 
     final student = await doc('students/233000001');
     expect(student['lockedGroup'], 3);
@@ -162,5 +165,23 @@ void main() {
     await expectConsistent('233000001');
     expect((await doc('enrollments/${first.id}'))['status'], 'enrolled',
         reason: 'enrolling again re-uses the same enrolment ID');
+  });
+
+  // Seat counts are written as increments; that two phones at the same
+  // moment never lose a seat is shown on the Firestore emulator
+  // (tool/rules_test/concurrency.test.mjs), which runs real parallel commits.
+  test('an enrolment takes one seat and a drop gives one back, next to other phones', () async {
+    final s = await section('CSE 459', 10, 3);
+    final key = '${s.parts.first.sectionNo}';
+    // Another phone took a seat a moment ago.
+    await db.doc('sections/${s.id}').update({'parts.$key.enrolled': FieldValue.increment(1)});
+    await api.enrollSelected('233000001', [s.id]);
+    final part = (await doc('sections/${s.id}'))['parts'][key] as Map;
+    expect(part['enrolled'], s.parts.first.enrolled + 2);
+
+    final e = (await api.fetchEnrollments('233000001')).single;
+    await api.staffDrop(dean, e.id);
+    expect(((await doc('sections/${s.id}'))['parts'][key] as Map)['enrolled'],
+        s.parts.first.enrolled + 1);
   });
 }

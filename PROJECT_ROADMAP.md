@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **171 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **172 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (171 tests, 1 skipped)
+flutter test               # must say: All tests passed (172 tests, 1 skipped)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,7 +315,7 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (171 passing, 1 skipped, on 04 Dec 2026)
+### 2.5 Tests (172 passing, 1 skipped, on 04 Dec 2026; plus 19 emulator tests in `tool/rules_test`)
 
 | File | Tests | What it covers |
 |---|---|---|
@@ -326,7 +326,7 @@ Architecture (Plan §14):
 | `test/data_test.dart` | 6 | Offer list, routine, exams, faculty, prerequisites |
 | `test/firebase_login_test.dart` | 9 | Online login (B3): hidden email mapping, role check, Dean, disabled account, wrong password, session restore, logout, offline switch |
 | `test/firebase_reads_test.dart` | 12 | Every Firestore read gives what the offline demo gives (B4) |
-| `test/firebase_advising_test.dart` | 8 | What each advising transaction stores (B5) |
+| `test/firebase_advising_test.dart` | 9 | What each advising transaction stores (B5), seat increments and `lastAt` (B9) |
 | `test/live_updates_test.dart` | 14 | B8 on both backends: every stream gets changes made by another user; providers update without a refresh and stop after logout |
 | `test/firebase_admin_test.dart` | 11 | What requests, clearance, windows, course tools, notices and FAQs store and log (B6) |
 | `test/widget_smoke_test.dart` | 14 | Every role's screens at phone size, the clash alert, split-lab routine and seat change, no Drop button, reason required, one-semester PDF, dark-mode inputs, special consideration and a new account through the screens |
@@ -346,7 +346,7 @@ Plan §19 checklist:
 | Closed window blocks actions | "closed windows block advising and extra requests", "staff advising respects the advising windows" | DONE |
 | Data matches the PDFs (11 semesters, exams Day 1-8) | `data_test.dart` checks structure | PARTIAL: a person must spot-check (§3.2) |
 | PDF is one semester only | "exam routine PDF needs one semester" (button disabled on All) | DONE |
-| Concurrency: 50 requests, exactly as many as seats; double tap safe | `concurrency_test.dart`, "a duplicate tap cannot enrol twice" | DONE for the **mock** only; must be repeated on Firestore in Phase 4 |
+| Concurrency: 50 requests, exactly as many as seats; double tap safe | `concurrency_test.dart` (offline demo), `tool/rules_test/concurrency.test.mjs` (Firestore emulator, real rules: 35 of 50), live check (4 phones, 1 seat), "a duplicate tap cannot enrol twice" | DONE |
 | Works on a real phone | n/a | **NOT TESTED** (§3.1) |
 | Dark-mode inputs readable | "inputs stay readable when the phone is in dark mode" | DONE |
 
@@ -463,7 +463,7 @@ Current state (04 Dec 2026):
 | `students/{id}/payments/{auto}` | auto | date, amount, type, txnId, verifiedBy | Administrator |
 | `faculty/{key}` | username key (`TRINA`, `DRMK`) | name, shortForm, email, phone, position (shown as "Not provided" until known) | Seed script; Administrator |
 | `courses/{code}` | `CSE443` | code, title, credits, semesters[] | Seed script; Administrator |
-| `sections/{sectionId}` | `CSE443-10-1` (same IDs as today) | courseCode, title, credits, semesterNo, groupNo, `partOrder[]` (for example `[1, 11]`), `parts` (map: `"1": {capacity, enrolled, roomCapacity}`, `"11": {...}`), `facultyShorts[]` (empty for project courses and "TBA" labs: Dean only), `prereqs[]` | Seed script; seat counts only inside enrolment/drop transactions; Administrator (course tools); faculty/Dean (seat change) |
+| `sections/{sectionId}` | `CSE443-10-1` (same IDs as today) | courseCode, title, credits, semesterNo, groupNo, `partOrder[]` (for example `[1, 11]`), `parts` (map: `"1": {capacity, enrolled, roomCapacity, lastAt}`, `"11": {...}`; `enrolled` changes only by increment, `lastAt` is the server time of the last seat change, B9), `facultyShorts[]` (empty for project courses and "TBA" labs: Dean only), `prereqs[]` | Seed script; seat counts only inside enrolment/drop transactions; Administrator (course tools); faculty/Dean (seat change) |
 | `enrollments/{studentId}_{sectionId}` | as before | studentId, sectionId, courseCode, title, credits, semesterNo, groupNo, `sectionNo` (the part the student sits in), type (`REGULAR`/`EXTRA`), status (`ENROLLED`/`DROPPED`), createdAt (server time), byUser, droppedBy, droppedAt | Enrolment and drop transactions only |
 | `waitlist/{studentId}_{sectionId}` | as named | studentId, sectionId, createdAt (server time, decides the order) | Student (join/leave); drop transaction (promotion) |
 | `extraRequests/{studentId}_{courseCode}_{kind}` | as before | all fields of today's `ExtraRequest`, plus `facultyShorts[]` of the section so faculty can query their requests | Student (create/withdraw); faculty/Dean (decide) |
@@ -479,7 +479,7 @@ Current state (04 Dec 2026):
 | `notifications/{auto}` | auto | userId (username), title, body, read, createdAt | The app of whoever causes the event (for example faculty deciding a request writes one for the student) |
 | `auditLogs/{auto}` | auto | actorId, actorRole, action, targetId, details, bypassedClearance, timestamp (server) | Written in the same transaction as each action; **nobody can edit or delete** |
 
-Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+status), waitlist (sectionId+createdAt), extraRequests (studentId+createdAt, facultyShorts array-contains+createdAt), notifications (userId+createdAt), auditLogs (timestamp desc), sections (semesterNo+courseCode), specialRequests (status+createdAt).
+Indexes (`firestore.indexes.json`, B9): enrollments (studentId+status, sectionId+status), notifications (userId+read), specialRequests (studentId+status). The other queries use Firestore's automatic single-field indexes; the app sorts lists itself.
 
 ### 4.3 Steps (mark each one DONE with the date when it is finished)
 
@@ -611,13 +611,42 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
   3. A student sends an extra-course request; TRINA's Requests tab shows it at once.
 - Done when: the two-phone check passes.
 
-#### B9. Security Rules, indexes and tests (target 10 Dec)
-- [ ] `firestore.rules`: signed-in only; role from `users/{uid}`; students read and write only their own data (contact fields and photo only); seat counters change only together with a matching enrolment or drop in the same transaction (`getAfter`), never above capacity; enrolment create checks window, clearance (or Dean), own semester, section lock and prerequisites (`passedCourses` has all `prereqs`); faculty only for sections whose `facultyShorts` has their short form, Dean any; settings, courses, notices, FAQs and accounts: Administrator only; audit logs: create only, `actorId` must be the signed-in user, no update or delete.
-- [ ] `firestore.indexes.json` with the indexes of §4.2; deploy rules and indexes with `firebase deploy --only firestore`.
-- [ ] Rules tests with the Firestore emulator (`@firebase/rules-unit-testing`, Node): a student cannot write another student, cannot raise seats, cannot enrol when not cleared, when the window is closed, or into a full section; faculty cannot touch other courses; nobody can edit the audit log.
-- [ ] **Concurrency test on the Firestore emulator**: 50 parallel enrolment transactions on a 35-seat section -> exactly 35 enrolled, seat counter 35, no duplicates (Node script using the same transaction steps and the real rules).
-- [ ] Dart tests for `FirebaseApiService` with `fake_cloud_firestore` and `firebase_auth_mocks`, reusing the acceptance tests of `advising_flow_test.dart` (started in B5: the file already runs on both backends; remove the B6 skips).
-- Done when: all rules tests, the concurrency test and all Dart tests pass; the rules are deployed.
+#### B9. Security Rules, indexes and tests — **DONE (04 Dec 2026)**
+- [x] `firestore.rules`, the full set (deployed). Everything not listed is refused.
+  - **Reads:** only active app accounts read anything. A student reads only their own record, fees, transcript, enrolments, requests, applications and notifications. Faculty, the Dean and the Administrator read all students; the audit log is for staff and the Administrator; logins (`users`, `usernames`) are for the Administrator only. Sections, windows, notices, FAQs, catalog, faculty and waitlist queues are readable by every account (queue positions need the other entries).
+  - **Student enrolment:** a student takes a seat only together with their own enrolment in the same write: exactly +1 in the part of that enrolment, never above capacity. Only when the regular window is open, they are cleared (or special), the section is of their semester, matches their section lock (set once, never changed by the student), and `passedCourses` has all the section's `prereqs`. Students never drop and never remove courses from their list.
+  - **Faculty and the Dean:** only their own sections (`facultyShorts`), the Dean any. Each enrolment or drop is written together with its seat change. Seats stay between 0 and the capacity, and a new capacity is never above the room (the CSE 112 labs, seeded at 30 seats in a 28 room, may only go down).
+  - **Waitlist and requests:** a student joins only a full section of their own semester, while cleared and in the window. An extra-course request must name the section's real teachers, needs the extra window and clearance, and an Add cannot be for the student's own semester.
+  - **Audit log:** create only, in the writer's own name, with the server time; nobody edits or deletes it.
+  - Accounts, finance, special requests, notices, FAQs and windows as in B6 and B7.
+- [x] Two app changes, needed by the rules and found by the tests:
+  - **Seat counts change by increment** (+1 / -1), never by writing a number, so two phones at the same moment cannot overwrite each other. Each changed part gets `lastAt` (server time); one rule read then proves seat and enrolment were written together. Rules may read at most 20 documents per transaction, and a "Select all" of 7 courses needs 17.
+  - **Retry on contention:** when many phones hit one section, Firestore refuses or gives up on some commits. The app then runs the whole advising transaction again (up to 6 times) with fresh data, so the student gets the real answer ("... is full"). After that it says "Many students are advising at this moment. Please try again."
+- [x] `firestore.indexes.json` (deployed): composite indexes for the four queries with two equality filters (enrolments by student + status and by section + status, notifications by user + read, special requests by student + status). Every app query was run against the real database: all work (the app sorts lists itself, so the ordered indexes first planned in §4.2 are not needed).
+- [x] Rules tests on the Firestore emulator (`tool/rules_test/`, 18 tests, Node's built-in test runner with `@firebase/rules-unit-testing`). The helpers write exactly what the app's transactions write, and each test breaks one detail. They cover:
+  - who reads what;
+  - the app's enrolment, and a "Select all" of 7 courses within the 20-read limit;
+  - a seat without an enrolment, an enrolment without a seat, two seats, a full section, another student, a wrong part or type;
+  - Not cleared, window closed, other semester, other section, missing prerequisite;
+  - a student dropping or editing their course list, clearance, dues or CGPA;
+  - faculty own sections vs the Dean, a drop that keeps its seat, seat bounds including a 3-part section and the CSE 112 labs;
+  - waitlist and extra-request rules;
+  - audit log create-only;
+  - content Administrator-only.
+- [x] **Concurrency test on the emulator** (`tool/rules_test/concurrency.test.mjs`): 50 students confirm at the same moment for a 35-seat section, each running the app's transaction under the real rules. Result: exactly 35 enrolled, 15 told "full", 35 enrolment documents, seat counter 35, nobody twice. A few students (about 4 per run) first get "please try again" and tap again.
+- [x] Checked live on 04 Dec with the deployed rules (14 checks, then the database was reseeded):
+  - student reads (own record yes; another student, their fees, notifications and the audit log no);
+  - a seat without an enrolment and two seats refused;
+  - the Dean's drop with its seat goes through, and changing an enrolment without its seat is refused;
+  - **4 students committing at the same moment for 1 free seat on Google's servers: exactly 1 got it, the counter stopped at the capacity.**
+- [x] Dart tests: the acceptance tests already run on both backends (B5/B6). New in `test/firebase_advising_test.dart`: `lastAt` is written, and seats move by one next to other phones' changes. 172 tests pass, 1 skipped; `flutter analyze` clean.
+- How to run the rules tests (needs Java; JDK 23 is at `C:\Program Files\Java\jdk-23`):
+  ```
+  cd E:\edu_advising\tool\rules_test
+  npm install
+  $env:JAVA_HOME = "C:\Program Files\Java\jdk-23"; $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+  npm test        # starts the emulator, runs both files, must say: pass 19, fail 0
+  ```
 
 #### B10. Phone test, APK, documents (target 11 Dec)
 - [ ] Reset the database with `seed.mjs --reset`; build the release APK; install it on two phones; run the phone test script (§3.1) on Firebase, plus the two-phone live-update and last-seat tests, and the offline switch in flight mode.
@@ -633,6 +662,10 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - Deleting an account blocks its login but does not delete the login itself.
 - No AI step in the FAQ bot.
 - Free quota: 50,000 reads and 20,000 writes a day; enough for the demo (seeding uses about 2,000 writes).
+- Security Rules can read at most 20 documents per transaction, so the student's enrolment rule is built to need one read per section ("Select all" of 7 courses: 17 reads).
+- The rules tie each **student's** seat to their own enrolment exactly (+1). For faculty and the Dean they check ownership, that every enrolment or drop is written together with a seat change, and the seat bounds; the exact count per student is checked by the app's transaction (rules cannot loop over a waitlist promotion of several students).
+- A student can add a wrong entry to their own course list (`activeEnrollments`) without an enrolment; this only harms themselves and gives no seat.
+- With many phones on one section at the same moment, a few students see "Many students are advising at this moment. Please try again." (shown on the emulator with 50 at once).
 
 Notes for Phase 4:
 - `MockApiService` documents the expected behaviour of each method; the tests in `test/advising_flow_test.dart` and `test/concurrency_test.dart` are the acceptance tests for the Firebase version.
