@@ -8,9 +8,11 @@ import '../models/course.dart';
 import '../models/enrollment.dart';
 import '../models/extra_request.dart';
 import '../models/portal.dart';
+import '../models/special_request.dart';
 import '../models/student.dart';
 import '../utils/app_config.dart';
 import '../utils/formatters.dart';
+import 'account_rules.dart';
 import 'advising_rules.dart';
 import 'api_service.dart';
 import 'catalog.dart';
@@ -53,6 +55,7 @@ class MockApiService implements ApiService {
   final List<Faq> _faqs = [];
   final List<AppNotification> _notifications = [];
   final List<AuditLog> _audit = [];
+  final List<SpecialRequest> _special = [];
   AdvisingWindows _windows = AdvisingWindows(
     regularOpen: true,
     extraOpen: true,
@@ -1214,5 +1217,321 @@ class MockApiService implements ApiService {
     for (var i = 0; i < _notifications.length; i++) {
       if (_notifications[i].userId == userId) _notifications[i] = _notifications[i].markRead();
     }
+  }
+
+  // ------------------------------------------------------------- accounts
+
+  @override
+  Future<List<Faculty>> fetchFaculty() async {
+    await _delay();
+    return List.of(_catalog.faculty);
+  }
+
+  @override
+  Future<Student> createStudent(AppUser actor, Student student, {required String password}) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final s = AccountRules.checkStudent(student);
+    AccountRules.checkPassword(password);
+    if (_students.containsKey(s.id)) throw ApiException('Student ID ${s.id} already exists.');
+    const finance = FinanceSummary(
+        semesterFee: 0, waiver: 0, previousDues: 0, paid: 0, requiredAmount: 0, payments: []);
+    _finance[s.id] = finance;
+    _transcripts[s.id] = [];
+    _students[s.id] = AccountRules.withFinance(
+        s.copyWith(cgpa: 0, creditsDone: 0, photoUrl: '', lockedGroup: () => null), finance);
+    _log(actor, AuditAction.accountChange, s.id, 'Created student account ${s.id} (${s.name})');
+    return _view(s.id);
+  }
+
+  @override
+  Future<Student> updateStudent(AppUser actor, Student student) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final old = _base(student.id);
+    final s = AccountRules.checkStudent(student);
+    if (s.semesterNo != old.semesterNo && _active(s.id).isNotEmpty) {
+      throw const ApiException('Drop the student\'s courses before changing the semester.');
+    }
+    var updated = old.copyWith(
+      name: s.name,
+      semesterNo: s.semesterNo,
+      batch: s.batch,
+      dept: s.dept,
+      phone: s.phone,
+      email: s.email,
+      dob: s.dob,
+      bloodGroup: s.bloodGroup,
+      presentAddress: s.presentAddress,
+      permanentAddress: s.permanentAddress,
+      fatherName: s.fatherName,
+      motherName: s.motherName,
+      emergencyContact: s.emergencyContact,
+    );
+    // Clearance is recalculated only when special consideration changes; a
+    // profile edit keeps a clearance the Administrator set by hand.
+    if (s.specialConsideration != old.specialConsideration) {
+      updated = AccountRules.withFinance(updated, _finance[s.id]!,
+          specialConsideration: s.specialConsideration);
+    }
+    _students[s.id] = updated;
+    _log(actor, AuditAction.accountChange, s.id, 'Updated student ${s.id}');
+    _tellClearance(old, updated);
+    return _view(s.id);
+  }
+
+  void _tellClearance(Student before, Student after) {
+    if (before.clearanceStatus != after.clearanceStatus) {
+      _notify(after.id, 'Accounts clearance updated',
+          AccountRules.clearanceMessage(after.clearanceStatus));
+    }
+  }
+
+  @override
+  Future<void> deleteStudent(AppUser actor, String studentId) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final s = _base(studentId);
+    if (_active(studentId).isNotEmpty) {
+      throw const ApiException('The student still has courses. Drop them first.');
+    }
+    _students.remove(studentId);
+    _transcripts.remove(studentId);
+    _finance.remove(studentId);
+    _waitlist.removeWhere((w) => w.studentId == studentId);
+    _log(actor, AuditAction.accountChange, studentId,
+        'Deleted student account $studentId (${s.name})');
+  }
+
+  @override
+  Future<Faculty> createFaculty(AppUser actor, Faculty faculty, {required String password}) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final f = AccountRules.checkFaculty(faculty);
+    AccountRules.checkPassword(password);
+    if (_catalog.facultyByShort(f.shortForm) != null) {
+      throw ApiException('A faculty member with short form ${f.shortForm} already exists.');
+    }
+    _catalog.upsertFaculty(f);
+    _log(actor, AuditAction.accountChange, f.shortForm,
+        'Created faculty account ${f.shortForm} (${f.name})');
+    return f;
+  }
+
+  @override
+  Future<Faculty> updateFaculty(AppUser actor, Faculty faculty) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final f = AccountRules.checkFaculty(faculty);
+    final old = _catalog.facultyByShort(f.shortForm);
+    if (old == null) throw ApiException('No faculty member with short form ${f.shortForm}.');
+    final updated = Faculty(
+      name: f.name,
+      shortForm: old.shortForm,
+      emailAddress: f.emailAddress,
+      phoneNumber: f.phoneNumber,
+      positionTitle: f.positionTitle,
+    );
+    _catalog.upsertFaculty(updated);
+    _log(actor, AuditAction.accountChange, old.shortForm, 'Updated faculty ${old.shortForm}');
+    return updated;
+  }
+
+  @override
+  Future<void> deleteFaculty(AppUser actor, String shortForm) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final f = _catalog.facultyByShort(shortForm);
+    if (f == null) throw ApiException('No faculty member with short form $shortForm.');
+    if (Catalog.facultyKey(f.shortForm) == Catalog.facultyKey(AppConfig.deanShortForm)) {
+      throw const ApiException('The Dean\'s account cannot be deleted.');
+    }
+    _catalog.removeFaculty(f.shortForm);
+    _log(actor, AuditAction.accountChange, f.shortForm,
+        'Deleted faculty account ${f.shortForm} (${f.name})');
+  }
+
+  // -------------------------------------------------------------- finance
+
+  FinanceSummary _financeOf(String studentId) {
+    final f = _finance[studentId];
+    if (f == null) throw ApiException('No account found for $studentId.');
+    return f;
+  }
+
+  FinanceSummary _saveFinance(AppUser actor, String studentId, FinanceSummary finance,
+      String details) {
+    final before = _base(studentId);
+    _finance[studentId] = finance;
+    final after = AccountRules.withFinance(before, finance);
+    _students[studentId] = after;
+    _log(actor, AuditAction.financeChange, studentId, details);
+    _tellClearance(before, after);
+    return finance;
+  }
+
+  @override
+  Future<FinanceSummary> updateFinance(AppUser actor, String studentId,
+      {required double semesterFee,
+      required double waiver,
+      required double previousDues,
+      required double requiredAmount}) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    AccountRules.checkAmounts([semesterFee, waiver, previousDues, requiredAmount]);
+    final old = _financeOf(studentId);
+    return _saveFinance(
+      actor,
+      studentId,
+      FinanceSummary(
+        semesterFee: semesterFee,
+        waiver: waiver,
+        previousDues: previousDues,
+        paid: old.paid,
+        requiredAmount: requiredAmount,
+        payments: old.payments,
+      ),
+      'Fees updated: fee ${Formatters.money(semesterFee)}, waiver ${Formatters.money(waiver)}, '
+      'previous dues ${Formatters.money(previousDues)}, required ${Formatters.money(requiredAmount)}',
+    );
+  }
+
+  @override
+  Future<FinanceSummary> addPayment(AppUser actor, String studentId, Payment payment) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final old = _financeOf(studentId);
+    final p = AccountRules.checkPayment(payment, old.payments);
+    return _saveFinance(
+      actor,
+      studentId,
+      FinanceSummary(
+        semesterFee: old.semesterFee,
+        waiver: old.waiver,
+        previousDues: old.previousDues,
+        paid: old.paid + p.amount,
+        requiredAmount: old.requiredAmount,
+        payments: [...old.payments, p]..sort((a, b) => a.date.compareTo(b.date)),
+      ),
+      'Payment ${p.txnId} of ${Formatters.money(p.amount)} added',
+    );
+  }
+
+  @override
+  Future<FinanceSummary> deletePayment(AppUser actor, String studentId, String txnId) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final old = _financeOf(studentId);
+    final p = old.payments.where((x) => x.txnId == txnId).firstOrNull;
+    if (p == null) throw ApiException('No payment with transaction ID $txnId.');
+    return _saveFinance(
+      actor,
+      studentId,
+      FinanceSummary(
+        semesterFee: old.semesterFee,
+        waiver: old.waiver,
+        previousDues: old.previousDues,
+        paid: (old.paid - p.amount).clamp(0, double.infinity).toDouble(),
+        requiredAmount: old.requiredAmount,
+        payments: [for (final x in old.payments) if (x.txnId != txnId) x],
+      ),
+      'Payment $txnId of ${Formatters.money(p.amount)} deleted',
+    );
+  }
+
+  // ------------------------------------------------ special consideration
+
+  SpecialRequest _specialById(String id) {
+    final r = _special.where((x) => x.id == id).firstOrNull;
+    if (r == null) throw const ApiException('Application not found.');
+    return r;
+  }
+
+  void _replaceSpecial(SpecialRequest r) {
+    final i = _special.indexWhere((x) => x.id == r.id);
+    _special[i] = r;
+  }
+
+  @override
+  Future<SpecialRequest> applySpecialConsideration(String studentId, String comment) async {
+    await _delay();
+    final s = _base(studentId);
+    if (s.clearanceStatus.canAdvise) {
+      throw const ApiException('You are already cleared for advising; no application is needed.');
+    }
+    if (comment.trim().isEmpty) throw const ApiException('Explain your case in the comment.');
+    if (_special.any((r) => r.studentId == studentId && r.isPending)) {
+      throw const ApiException('You already have a pending application.');
+    }
+    final r = SpecialRequest(
+      id: _nextId('S'),
+      studentId: studentId,
+      studentName: s.name,
+      comment: comment.trim(),
+      status: SpecialStatus.pending,
+      createdAt: _now,
+    );
+    _special.add(r);
+    _log(_staffUser(studentId), AuditAction.specialRequest, studentId,
+        'Applied for special consideration');
+    _notify('admin', 'Special consideration request',
+        '${s.name} ($studentId) applied for special consideration.');
+    return r;
+  }
+
+  @override
+  Future<SpecialRequest> withdrawSpecialRequest(String requestId) async {
+    await _delay();
+    final r = _specialById(requestId);
+    if (!r.isPending) {
+      throw ApiException('Only a pending application can be withdrawn (this one is ${r.status.label}).');
+    }
+    final updated = r.copyWith(status: SpecialStatus.withdrawn, decidedAt: _now);
+    _replaceSpecial(updated);
+    _log(_staffUser(r.studentId), AuditAction.specialRequest, r.studentId,
+        'Withdrew the special consideration application');
+    return updated;
+  }
+
+  @override
+  Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId}) async {
+    await _delay();
+    return _special.where((r) => studentId == null || r.studentId == studentId).toList()
+      ..sort(SpecialRequest.compare);
+  }
+
+  @override
+  Future<SpecialRequest> decideSpecialRequest(
+      AppUser actor, String requestId, bool approve, String comment) async {
+    await _delay();
+    AccountRules.requireAdmin(actor);
+    final r = _specialById(requestId);
+    if (!r.isPending) throw ApiException('This application is already ${r.status.label}.');
+    final note = comment.trim().isEmpty ? null : comment.trim();
+    final updated = r.copyWith(
+      status: approve ? SpecialStatus.approved : SpecialStatus.rejected,
+      decidedBy: actor.name,
+      adminComment: note,
+      decidedAt: _now,
+    );
+    _replaceSpecial(updated);
+    if (approve) {
+      final s = _base(r.studentId);
+      _students[r.studentId] = s.copyWith(
+        clearanceStatus: ClearanceStatus.special,
+        clearanceType: ClearanceType.adminOverride,
+        specialConsideration: true,
+      );
+    }
+    _log(actor, AuditAction.specialDecided, r.studentId,
+        '${approve ? 'Approved' : 'Rejected'} special consideration for ${r.studentId}');
+    _notify(
+      r.studentId,
+      'Special consideration ${approve ? 'approved' : 'rejected'}',
+      approve
+          ? 'You may now take part in advising.${note == null ? '' : ' $note'}'
+          : 'Your application was rejected.${note == null ? '' : ' $note'}',
+    );
+    return updated;
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/app_user.dart';
@@ -9,13 +10,16 @@ import '../models/course.dart';
 import '../models/enrollment.dart';
 import '../models/extra_request.dart';
 import '../models/portal.dart';
+import '../models/special_request.dart';
 import '../models/student.dart';
+import 'account_rules.dart';
 import 'advising_rules.dart';
 import 'advising_transaction.dart';
 import 'api_service.dart';
 import 'catalog.dart';
 import 'firestore_json.dart';
 import '../utils/app_config.dart';
+import '../utils/formatters.dart';
 
 /// The online backend: Firebase Auth checks passwords, Cloud Firestore stores
 /// the data (Spark plan, no server code). Every check also runs again in the
@@ -24,13 +28,18 @@ import '../utils/app_config.dart';
 /// Built step by step (PROJECT_ROADMAP.md, Phase 4): B3 login and session;
 /// B4 reads; B5 advising core (advising_transaction.dart); B6 requests and
 /// admin tools; B7 accounts.
+/// Creates a Firebase Auth login and returns its uid.
+typedef LoginCreator = Future<String> Function(String email, String password);
+
 class FirebaseApiService implements ApiService {
-  FirebaseApiService({FirebaseAuth? auth, FirebaseFirestore? firestore})
+  FirebaseApiService({FirebaseAuth? auth, FirebaseFirestore? firestore, LoginCreator? createLogin})
       : _auth = auth ?? FirebaseAuth.instance,
-        _db = firestore ?? FirebaseFirestore.instance;
+        _db = firestore ?? FirebaseFirestore.instance,
+        _createLogin = createLogin ?? _createLoginWithSecondApp;
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _db;
+  final LoginCreator _createLogin;
 
   /// Logins use hidden emails: `<username key>@eduadvising.app`, where the key
   /// is the username in upper case with letters and digits only
@@ -207,9 +216,7 @@ class FirebaseApiService implements ApiService {
         groups: {
           for (final e in semesters.entries) int.parse(e.key): (e.value as Map)['groups'] as int,
         },
-        faculty: [
-          for (final f in faculty.docs) (f['name'] as String, f['shortForm'] as String),
-        ],
+        faculty: [for (final f in faculty.docs) Faculty.fromJson(f.data())],
         prerequisites: {
           for (final e in (prereq['courses'] as Map).entries)
             e.key as String: List<String>.from(e.value as List),
@@ -1189,5 +1196,513 @@ class FirebaseApiService implements ApiService {
         final batch = _db.batch()..delete(_col('faqs').doc(faqId));
         _audit(batch, actor, AuditAction.faqChange, faqId, 'Deleted FAQ');
         await batch.commit();
+      });
+
+  // ------------------------------------------------------- B7: accounts
+
+  /// Creating a login signs the new user in; doing it in a second, temporary
+  /// Firebase app keeps the Administrator signed in on the main one.
+  static Future<String> _createLoginWithSecondApp(String email, String password) async {
+    final app = await Firebase.initializeApp(
+        name: 'accounts-${DateTime.now().microsecondsSinceEpoch}', options: Firebase.app().options);
+    try {
+      final auth = FirebaseAuth.instanceFor(app: app);
+      final credential =
+          await auth.createUserWithEmailAndPassword(email: email, password: password);
+      await auth.signOut();
+      return credential.user!.uid;
+    } finally {
+      await app.delete();
+    }
+  }
+
+  /// Finds or creates the login of a new account and writes `users/{uid}`,
+  /// `usernames/{key}`, the account's own records ([records]) and the audit
+  /// entry in one batch. A username that was deleted before gets its old login
+  /// back (the free plan cannot delete or reset another person's login).
+  Future<void> _openAccount({
+    required AppUser actor,
+    required String username,
+    required String role,
+    required String name,
+    String? shortName,
+    required String password,
+    required String existsMessage,
+    required void Function(WriteBatch batch) records,
+    required String details,
+  }) async {
+    final key = Catalog.facultyKey(username);
+    final names = await _col('usernames').doc(key).get();
+    final String uid;
+    if (names.exists) {
+      uid = names['uid'] as String;
+      final user = await _col('users').doc(uid).get();
+      if (user.exists && user['disabled'] != true) throw ApiException(existsMessage);
+      if (names['role'] != role) {
+        throw const ApiException(
+            'That username was used by another kind of account and cannot be reused.');
+      }
+    } else {
+      try {
+        uid = await _createLogin(emailFor(username), password);
+      } on FirebaseAuthException catch (e) {
+        throw ApiException(switch (e.code) {
+          'email-already-in-use' => 'A login with this username already exists but has no '
+              'account in the app. Ask the developer to remove that login.',
+          'weak-password' => 'The password is too weak. Use at least 6 characters.',
+          'network-request-failed' => 'No internet connection. Check your connection and try again.',
+          _ => 'The login could not be created (${e.code}).',
+        });
+      }
+    }
+    final batch = _db.batch()
+      ..set(_col('users').doc(uid), {
+        'username': username,
+        'key': key,
+        'role': role,
+        'name': name,
+        'shortName': shortName,
+        'isDean': false,
+        'disabled': false,
+      })
+      ..set(_col('usernames').doc(key), {
+        'uid': uid,
+        'email': emailFor(username),
+        'username': username,
+        'role': role,
+      });
+    records(batch);
+    _audit(batch, actor, AuditAction.accountChange, username, details);
+    await batch.commit();
+  }
+
+  /// Blocks the login of a deleted account (its `users/{uid}` is kept, disabled).
+  Future<void> _disableLogin(WriteBatch batch, String username) async {
+    final names = await _col('usernames').doc(Catalog.facultyKey(username)).get();
+    final uid = names.data()?['uid'] as String?;
+    if (uid != null) batch.update(_col('users').doc(uid), {'disabled': true});
+  }
+
+  Future<void> _renameLogin(WriteBatch batch, String username, String name) async {
+    final names = await _col('usernames').doc(Catalog.facultyKey(username)).get();
+    final uid = names.data()?['uid'] as String?;
+    if (uid != null) batch.update(_col('users').doc(uid), {'name': name});
+  }
+
+  @override
+  Future<List<Faculty>> fetchFaculty() => _guard(() async {
+        final snap = await _col('faculty').get();
+        return [for (final d in snap.docs) Faculty.fromJson(d.data())]
+          ..sort((a, b) => a.name.compareTo(b.name));
+      });
+
+  @override
+  Future<Student> createStudent(AppUser actor, Student student, {required String password}) =>
+      _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final s = AccountRules.checkStudent(student);
+        AccountRules.checkPassword(password);
+        if ((await _col('students').doc(s.id).get()).exists) {
+          throw ApiException('Student ID ${s.id} already exists.');
+        }
+        const finance = FinanceSummary(
+            semesterFee: 0, waiver: 0, previousDues: 0, paid: 0, requiredAmount: 0, payments: []);
+        final record = AccountRules.withFinance(
+            s.copyWith(cgpa: 0, creditsDone: 0, photoUrl: '', lockedGroup: () => null), finance);
+        await _openAccount(
+          actor: actor,
+          username: s.id,
+          role: UserRole.student.name,
+          name: s.name,
+          password: password,
+          existsMessage: 'Student ID ${s.id} already exists.',
+          details: 'Created student account ${s.id} (${s.name})',
+          records: (batch) {
+            final ref = _col('students').doc(s.id);
+            batch
+              ..set(ref, {
+                ...record.toJson()..remove('advisingDone'),
+                'passedCourses': <String>[],
+                'activeEnrollments': <String, dynamic>{},
+              })
+              ..set(ref.collection('finance').doc('summary'), finance.toJson());
+          },
+        );
+        return fetchStudent(s.id);
+      });
+
+  Map<String, dynamic> _notificationJson(String userId, String title, String body) => {
+        'userId': userId,
+        'title': title,
+        'body': body,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      };
+
+  @override
+  Future<Student> updateStudent(AppUser actor, Student student) => _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final s = AccountRules.checkStudent(student);
+        final ref = _col('students').doc(s.id);
+        await _db.runTransaction((tx) async {
+          final doc = await tx.get(ref);
+          if (!doc.exists) throw ApiException('No student found with ID ${s.id}.');
+          final old = Student.fromJson(_docJson(doc));
+          final active = doc.data()!['activeEnrollments'] as Map? ?? const {};
+          if (s.semesterNo != old.semesterNo && active.isNotEmpty) {
+            throw const ApiException('Drop the student\'s courses before changing the semester.');
+          }
+          final changes = <String, dynamic>{
+            'name': s.name,
+            'semesterNo': s.semesterNo,
+            'batch': s.batch,
+            'dept': s.dept,
+            'phone': s.phone,
+            'email': s.email,
+            'dob': s.dob,
+            'bloodGroup': s.bloodGroup,
+            'presentAddress': s.presentAddress,
+            'permanentAddress': s.permanentAddress,
+            'fatherName': s.fatherName,
+            'motherName': s.motherName,
+            'emergencyContact': s.emergencyContact,
+          };
+          // Clearance is recalculated only when special consideration changes; a
+          // profile edit keeps a clearance the Administrator set by hand.
+          if (s.specialConsideration != old.specialConsideration) {
+            final summary = await tx.get(ref.collection('finance').doc('summary'));
+            final finance = FinanceSummary.fromJson(_plain(summary.data() ?? const {
+                  'semesterFee': 0, 'waiver': 0, 'paid': 0,
+                }));
+            final after = AccountRules.withFinance(old, finance,
+                specialConsideration: s.specialConsideration);
+            changes.addAll({
+              'specialConsideration': s.specialConsideration,
+              'clearanceStatus': after.clearanceStatus.name,
+              'clearanceType': after.clearanceType.name,
+            });
+            if (after.clearanceStatus != old.clearanceStatus) {
+              tx.set(_col('notifications').doc(), _notificationJson(s.id,
+                  'Accounts clearance updated', AccountRules.clearanceMessage(after.clearanceStatus)));
+            }
+          }
+          tx.update(ref, changes);
+          tx.set(_col('auditLogs').doc(),
+              _auditJson(actor, AuditAction.accountChange, s.id, 'Updated student ${s.id}'));
+        });
+        final batch = _db.batch();
+        await _renameLogin(batch, s.id, s.name);
+        await batch.commit();
+        return fetchStudent(s.id);
+      });
+
+  @override
+  Future<void> deleteStudent(AppUser actor, String studentId) => _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final ref = _col('students').doc(studentId);
+        final doc = await ref.get();
+        if (!doc.exists) throw ApiException('No student found with ID $studentId.');
+        if ((doc.data()!['activeEnrollments'] as Map? ?? const {}).isNotEmpty) {
+          throw const ApiException('The student still has courses. Drop them first.');
+        }
+        final batch = _db.batch();
+        for (final sub in ['transcript', 'finance', 'payments']) {
+          for (final d in (await ref.collection(sub).get()).docs) {
+            batch.delete(d.reference);
+          }
+        }
+        for (final w in (await _col('waitlist').where('studentId', isEqualTo: studentId).get()).docs) {
+          batch.delete(w.reference);
+        }
+        batch.delete(ref);
+        await _disableLogin(batch, studentId);
+        _audit(batch, actor, AuditAction.accountChange, studentId,
+            'Deleted student account $studentId (${doc['name']})');
+        await batch.commit();
+      });
+
+  @override
+  Future<Faculty> createFaculty(AppUser actor, Faculty faculty, {required String password}) =>
+      _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final f = AccountRules.checkFaculty(faculty);
+        AccountRules.checkPassword(password);
+        final key = Catalog.facultyKey(f.shortForm);
+        final message = 'A faculty member with short form ${f.shortForm} already exists.';
+        if ((await _col('faculty').doc(key).get()).exists) throw ApiException(message);
+        await _openAccount(
+          actor: actor,
+          username: f.shortForm,
+          role: UserRole.instructor.name,
+          name: f.name,
+          shortName: f.shortForm,
+          password: password,
+          existsMessage: message,
+          details: 'Created faculty account ${f.shortForm} (${f.name})',
+          records: (batch) => batch.set(_col('faculty').doc(key), f.toJson()),
+        );
+        Catalog.instance.upsertFaculty(f);
+        return f;
+      });
+
+  @override
+  Future<Faculty> updateFaculty(AppUser actor, Faculty faculty) => _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final f = AccountRules.checkFaculty(faculty);
+        final ref = _col('faculty').doc(Catalog.facultyKey(f.shortForm));
+        final old = await ref.get();
+        if (!old.exists) throw ApiException('No faculty member with short form ${f.shortForm}.');
+        final updated = Faculty(
+          name: f.name,
+          shortForm: old['shortForm'] as String,
+          emailAddress: f.emailAddress,
+          phoneNumber: f.phoneNumber,
+          positionTitle: f.positionTitle,
+        );
+        final batch = _db.batch()
+          ..update(ref, {
+            'name': updated.name,
+            'email': updated.emailAddress,
+            'phone': updated.phoneNumber,
+            'position': updated.positionTitle,
+          });
+        await _renameLogin(batch, updated.shortForm, updated.name);
+        _audit(batch, actor, AuditAction.accountChange, updated.shortForm,
+            'Updated faculty ${updated.shortForm}');
+        await batch.commit();
+        Catalog.instance.upsertFaculty(updated);
+        return updated;
+      });
+
+  @override
+  Future<void> deleteFaculty(AppUser actor, String shortForm) => _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final ref = _col('faculty').doc(Catalog.facultyKey(shortForm));
+        final doc = await ref.get();
+        if (!doc.exists) throw ApiException('No faculty member with short form $shortForm.');
+        final short = doc['shortForm'] as String;
+        if (Catalog.facultyKey(short) == Catalog.facultyKey(AppConfig.deanShortForm)) {
+          throw const ApiException('The Dean\'s account cannot be deleted.');
+        }
+        final batch = _db.batch()..delete(ref);
+        await _disableLogin(batch, short);
+        _audit(batch, actor, AuditAction.accountChange, short,
+            'Deleted faculty account $short (${doc['name']})');
+        await batch.commit();
+        Catalog.instance.removeFaculty(short);
+      });
+
+  // Finance: one transaction reads the summary and the student, writes the new
+  // summary, the student's dues and clearance, the payment and the audit entry.
+
+  Future<FinanceSummary> _changeFinance(
+    AppUser actor,
+    String studentId, {
+    required Future<(FinanceSummary, String)> Function(Transaction tx, FinanceSummary old) change,
+  }) =>
+      _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final ref = _col('students').doc(studentId);
+        final summaryRef = ref.collection('finance').doc('summary');
+        await _db.runTransaction((tx) async {
+          final doc = await tx.get(ref);
+          final summary = await tx.get(summaryRef);
+          if (!doc.exists || !summary.exists) throw ApiException('No account found for $studentId.');
+          final before = Student.fromJson(_docJson(doc));
+          final (finance, details) =
+              await change(tx, FinanceSummary.fromJson(_plain(summary.data()!)));
+          final after = AccountRules.withFinance(before, finance);
+          tx.set(summaryRef, finance.toJson());
+          tx.update(ref, {
+            'dues': after.dues,
+            'paidAmount': after.paidAmount,
+            'requiredAmount': after.requiredAmount,
+            'clearanceStatus': after.clearanceStatus.name,
+            'clearanceType': after.clearanceType.name,
+          });
+          tx.set(_col('auditLogs').doc(),
+              _auditJson(actor, AuditAction.financeChange, studentId, details));
+          if (after.clearanceStatus != before.clearanceStatus) {
+            tx.set(_col('notifications').doc(), _notificationJson(studentId,
+                'Accounts clearance updated', AccountRules.clearanceMessage(after.clearanceStatus)));
+          }
+        });
+        return fetchFinance(studentId);
+      });
+
+  static FinanceSummary _withPaid(FinanceSummary f, double paid, {double? requiredAmount}) =>
+      FinanceSummary(
+        semesterFee: f.semesterFee,
+        waiver: f.waiver,
+        previousDues: f.previousDues,
+        paid: paid,
+        requiredAmount: requiredAmount ?? f.requiredAmount,
+        payments: const [],
+      );
+
+  @override
+  Future<FinanceSummary> updateFinance(AppUser actor, String studentId,
+          {required double semesterFee,
+          required double waiver,
+          required double previousDues,
+          required double requiredAmount}) =>
+      _changeFinance(actor, studentId, change: (tx, old) async {
+        AccountRules.checkAmounts([semesterFee, waiver, previousDues, requiredAmount]);
+        return (
+          FinanceSummary(
+            semesterFee: semesterFee,
+            waiver: waiver,
+            previousDues: previousDues,
+            paid: old.paid,
+            requiredAmount: requiredAmount,
+            payments: const [],
+          ),
+          'Fees updated: fee ${Formatters.money(semesterFee)}, waiver ${Formatters.money(waiver)}, '
+              'previous dues ${Formatters.money(previousDues)}, '
+              'required ${Formatters.money(requiredAmount)}',
+        );
+      });
+
+  @override
+  Future<FinanceSummary> addPayment(AppUser actor, String studentId, Payment payment) =>
+      _changeFinance(actor, studentId, change: (tx, old) async {
+        final p = AccountRules.checkPayment(payment, const []);
+        final ref = _col('students').doc(studentId).collection('payments').doc(p.txnId);
+        if ((await tx.get(ref)).exists) {
+          throw ApiException('A payment with transaction ID ${p.txnId} is already recorded.');
+        }
+        tx.set(ref, {...p.toJson(), 'date': Timestamp.fromDate(p.date)});
+        return (
+          _withPaid(old, old.paid + p.amount),
+          'Payment ${p.txnId} of ${Formatters.money(p.amount)} added',
+        );
+      });
+
+  @override
+  Future<FinanceSummary> deletePayment(AppUser actor, String studentId, String txnId) =>
+      _changeFinance(actor, studentId, change: (tx, old) async {
+        final ref = _col('students').doc(studentId).collection('payments').doc(txnId);
+        final doc = await tx.get(ref);
+        if (!doc.exists) throw ApiException('No payment with transaction ID $txnId.');
+        final amount = (doc['amount'] as num).toDouble();
+        tx.delete(ref);
+        return (
+          _withPaid(old, (old.paid - amount).clamp(0, double.infinity).toDouble()),
+          'Payment $txnId of ${Formatters.money(amount)} deleted',
+        );
+      });
+
+  // Special consideration.
+
+  @override
+  Future<SpecialRequest> applySpecialConsideration(String studentId, String comment) =>
+      _guard(() async {
+        final s = await fetchStudent(studentId);
+        if (s.clearanceStatus.canAdvise) {
+          throw const ApiException(
+              'You are already cleared for advising; no application is needed.');
+        }
+        if (comment.trim().isEmpty) throw const ApiException('Explain your case in the comment.');
+        final pending = await _col('specialRequests')
+            .where('studentId', isEqualTo: studentId)
+            .where('status', isEqualTo: SpecialStatus.pending.name)
+            .get();
+        if (pending.docs.isNotEmpty) {
+          throw const ApiException('You already have a pending application.');
+        }
+        final ref = _col('specialRequests').doc();
+        final r = SpecialRequest(
+          id: ref.id,
+          studentId: studentId,
+          studentName: s.name,
+          comment: comment.trim(),
+          status: SpecialStatus.pending,
+          createdAt: DateTime.now(),
+        );
+        final me = AppUser(id: studentId, role: UserRole.student, name: s.name);
+        final batch = _db.batch()
+          ..set(ref, {...r.toJson()..remove('id'), 'createdAt': FieldValue.serverTimestamp()})
+          ..set(_col('notifications').doc(), _notificationJson('admin',
+              'Special consideration request', '${s.name} ($studentId) applied for special consideration.'));
+        _audit(batch, me, AuditAction.specialRequest, studentId, 'Applied for special consideration');
+        await batch.commit();
+        return r;
+      });
+
+  Future<SpecialRequest> _specialIn(Transaction tx, DocumentReference<Map<String, dynamic>> ref) async {
+    final doc = await tx.get(ref);
+    if (!doc.exists) throw const ApiException('Application not found.');
+    return SpecialRequest.fromJson(_docJson(doc));
+  }
+
+  @override
+  Future<SpecialRequest> withdrawSpecialRequest(String requestId) => _guard(() {
+        final ref = _col('specialRequests').doc(requestId);
+        return _db.runTransaction((tx) async {
+          final r = await _specialIn(tx, ref);
+          if (!r.isPending) {
+            throw ApiException(
+                'Only a pending application can be withdrawn (this one is ${r.status.label}).');
+          }
+          tx.update(ref, {
+            'status': SpecialStatus.withdrawn.name,
+            'decidedAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(_col('auditLogs').doc(), _auditJson(
+              AppUser(id: r.studentId, role: UserRole.student, name: r.studentName),
+              AuditAction.specialRequest, r.studentId, 'Withdrew the special consideration application'));
+          return r.copyWith(status: SpecialStatus.withdrawn, decidedAt: DateTime.now());
+        });
+      });
+
+  @override
+  Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId}) => _guard(() async {
+        Query<Map<String, dynamic>> query = _col('specialRequests');
+        if (studentId != null) query = query.where('studentId', isEqualTo: studentId);
+        final snap = await query.get();
+        return [for (final d in snap.docs) SpecialRequest.fromJson(_docJson(d))]
+          ..sort(SpecialRequest.compare);
+      });
+
+  @override
+  Future<SpecialRequest> decideSpecialRequest(
+          AppUser actor, String requestId, bool approve, String comment) =>
+      _guard(() async {
+        AccountRules.requireAdmin(actor);
+        final ref = _col('specialRequests').doc(requestId);
+        return _db.runTransaction((tx) async {
+          final r = await _specialIn(tx, ref);
+          if (!r.isPending) throw ApiException('This application is already ${r.status.label}.');
+          final student = _col('students').doc(r.studentId);
+          if (approve && !(await tx.get(student)).exists) {
+            throw ApiException('No student found with ID ${r.studentId}.');
+          }
+          final note = comment.trim().isEmpty ? null : comment.trim();
+          final status = approve ? SpecialStatus.approved : SpecialStatus.rejected;
+          tx.update(ref, {
+            'status': status.name,
+            'decidedBy': actor.name,
+            'adminComment': note,
+            'decidedAt': FieldValue.serverTimestamp(),
+          });
+          if (approve) {
+            tx.update(student, {
+              'clearanceStatus': ClearanceStatus.special.name,
+              'clearanceType': ClearanceType.adminOverride.name,
+              'specialConsideration': true,
+            });
+          }
+          tx.set(_col('auditLogs').doc(), _auditJson(actor, AuditAction.specialDecided, r.studentId,
+              '${approve ? 'Approved' : 'Rejected'} special consideration for ${r.studentId}'));
+          tx.set(_col('notifications').doc(), _notificationJson(
+            r.studentId,
+            'Special consideration ${approve ? 'approved' : 'rejected'}',
+            approve
+                ? 'You may now take part in advising.${note == null ? '' : ' $note'}'
+                : 'Your application was rejected.${note == null ? '' : ' $note'}',
+          ));
+          return r.copyWith(
+              status: status, decidedBy: actor.name, adminComment: note, decidedAt: DateTime.now());
+        });
       });
 }

@@ -5,7 +5,9 @@ import '../models/course.dart';
 import '../models/enrollment.dart';
 import '../models/extra_request.dart';
 import '../models/portal.dart';
+import '../models/special_request.dart';
 import '../models/student.dart';
+import 'catalog.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message);
@@ -112,4 +114,46 @@ abstract class ApiService {
   Future<void> deleteFaq(AppUser actor, String faqId);
   Future<List<AppNotification>> fetchNotifications(String userId);
   Future<void> markNotificationsRead(String userId);
+
+  // Accounts (Administrator): students and faculty with their logins.
+
+  /// The faculty list with contact details (the directory and the Accounts screen).
+  Future<List<Faculty>> fetchFaculty();
+
+  /// Creates the student record, an empty finance record and the login
+  /// (username = student ID, with [password]).
+  Future<Student> createStudent(AppUser actor, Student student, {required String password});
+
+  /// Profile, semester and special consideration (clearance is recalculated).
+  Future<Student> updateStudent(AppUser actor, Student student);
+
+  /// Removes the student's records and blocks the login. Refused while the
+  /// student has courses.
+  Future<void> deleteStudent(AppUser actor, String studentId);
+
+  Future<Faculty> createFaculty(AppUser actor, Faculty faculty, {required String password});
+  Future<Faculty> updateFaculty(AppUser actor, Faculty faculty);
+  Future<void> deleteFaculty(AppUser actor, String shortForm);
+
+  // Finance (Administrator). "Paid" is always the sum of the payment records;
+  // every change recalculates dues and clearance (Plan §3).
+
+  Future<FinanceSummary> updateFinance(AppUser actor, String studentId,
+      {required double semesterFee,
+      required double waiver,
+      required double previousDues,
+      required double requiredAmount});
+  Future<FinanceSummary> addPayment(AppUser actor, String studentId, Payment payment);
+  Future<FinanceSummary> deletePayment(AppUser actor, String studentId, String txnId);
+
+  // Special consideration: the student applies, the Administrator decides.
+
+  Future<SpecialRequest> applySpecialConsideration(String studentId, String comment);
+  Future<SpecialRequest> withdrawSpecialRequest(String requestId);
+
+  /// One student's requests, or all of them (Administrator) when [studentId] is null.
+  /// Pending first, then newest first.
+  Future<List<SpecialRequest>> fetchSpecialRequests({String? studentId});
+  Future<SpecialRequest> decideSpecialRequest(
+      AppUser actor, String requestId, bool approve, String comment);
 }

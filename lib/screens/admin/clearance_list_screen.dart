@@ -9,7 +9,9 @@ import '../../utils/formatters.dart';
 import '../../utils/pdf_export.dart';
 import '../../widgets/badges.dart';
 import '../../widgets/common.dart';
+import '../../widgets/edu_app_bar.dart';
 import '../../widgets/state_views.dart';
+import 'special_requests_screen.dart';
 
 class ClearanceListScreen extends StatefulWidget {
   const ClearanceListScreen({super.key});
@@ -74,6 +76,25 @@ class _ClearanceListScreenState extends State<ClearanceListScreen> {
                 if (st != ClearanceStatus.values.last) const SizedBox(width: 8),
               ],
             ],
+          ),
+          const SizedBox(height: 12),
+          AppCard(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            leftAccent: admin.pendingSpecials > 0 ? AppColors.warning : null,
+            onTap: () => openPage(context, const SpecialRequestsScreen()),
+            child: Row(
+              children: [
+                const Icon(Icons.workspace_premium_outlined, color: AppColors.warning),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('Special consideration applications',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                if (admin.pendingSpecials > 0)
+                  StatusPill('${admin.pendingSpecials} pending', color: AppColors.warning),
+                const Icon(Icons.chevron_right, color: AppColors.textMuted),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           Row(

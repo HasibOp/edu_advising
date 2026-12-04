@@ -182,7 +182,11 @@ enum AuditAction {
   seatChange('SEAT_CHANGE'),
   courseChange('COURSE_CHANGE'),
   noticeChange('NOTICE_CHANGE'),
-  faqChange('FAQ_CHANGE');
+  faqChange('FAQ_CHANGE'),
+  accountChange('ACCOUNT_CHANGE'),
+  financeChange('FINANCE_CHANGE'),
+  specialRequest('SPECIAL_REQUEST'),
+  specialDecided('SPECIAL_DECIDED');
 
   const AuditAction(this.code);
   final String code;

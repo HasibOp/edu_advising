@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/course.dart';
 import '../models/extra_request.dart';
+import '../models/special_request.dart';
 import '../models/student.dart';
 import '../utils/app_theme.dart';
 
@@ -47,6 +48,13 @@ class StatusPill extends StatelessWidget {
     );
   }
 }
+
+Color specialColor(SpecialStatus s) => switch (s) {
+      SpecialStatus.pending => AppColors.warning,
+      SpecialStatus.approved => AppColors.success,
+      SpecialStatus.rejected => AppColors.danger,
+      SpecialStatus.withdrawn => AppColors.textMuted,
+    };
 
 Color clearanceColor(ClearanceStatus status) => switch (status) {
       ClearanceStatus.cleared => AppColors.success,

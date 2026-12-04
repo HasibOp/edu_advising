@@ -5,6 +5,7 @@ import '../../providers/admin_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/edu_app_bar.dart';
 import '../common/audit_log_screen.dart';
+import 'accounts_screen.dart';
 import 'clearance_list_screen.dart';
 import 'content_manager_screen.dart';
 import 'courses_manager_screen.dart';
@@ -20,7 +21,14 @@ class AdminShell extends StatefulWidget {
 class _AdminShellState extends State<AdminShell> {
   int _tab = 0;
 
-  static const _titles = ['Clearance list', 'Advising windows', 'Notices & FAQ', 'Courses & sections', 'Audit log'];
+  static const _titles = [
+    'Clearance list',
+    'Accounts',
+    'Advising windows',
+    'Notices & FAQ',
+    'Courses & sections',
+    'Audit log',
+  ];
 
   @override
   void initState() {
@@ -39,6 +47,7 @@ class _AdminShellState extends State<AdminShell> {
         index: _tab,
         children: const [
           ClearanceListScreen(),
+          AccountsScreen(),
           WindowsScreen(),
           ContentManagerScreen(),
           CoursesManagerScreen(),
@@ -53,6 +62,10 @@ class _AdminShellState extends State<AdminShell> {
               icon: Icon(Icons.verified_user_outlined),
               selectedIcon: Icon(Icons.verified_user),
               label: 'Clearance'),
+          NavigationDestination(
+              icon: Icon(Icons.manage_accounts_outlined),
+              selectedIcon: Icon(Icons.manage_accounts),
+              label: 'Accounts'),
           NavigationDestination(
               icon: Icon(Icons.toggle_off_outlined),
               selectedIcon: Icon(Icons.toggle_on),

@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **137 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **157 tests pass**, 1 skipped (the online login, tested in its own file) (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (137 tests, 1 skipped)
+flutter test               # must say: All tests passed (157 tests, 1 skipped)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,17 +315,21 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (137 passing, 1 skipped, on 04 Dec 2026)
+### 2.5 Tests (157 passing, 1 skipped, on 04 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
 | `test/advising_rules_test.dart` | 15 | Clearance rules, time parsing, clash and exam-clash logic, FAQ matcher (keywords match at word starts only), prerequisites, room capacity, grid lanes |
-| `test/advising_flow_test.dart` | 24 | Login, Select all + Confirm, section lock, waitlist (including clashes), drops, Dean bypass, windows, extra requests, seat changes (including one part of a split lab), clash warnings, no credit limit, profile photo |
-| `test/concurrency_test.dart` | 1 | 50 parallel requests, 35 seats, exactly 35 succeed |
+| `test/advising_flow_test.dart` | 47 + 1 skipped | The acceptance tests on **both** backends (offline demo and Firebase on a fake Firestore): login, Select all + Confirm, section lock, waitlist (including clashes), drops, Dean bypass, windows, extra requests, seat changes (including one part of a split lab), clash warnings, no credit limit, profile photo. The online login is skipped here (tested in its own file) |
+| `test/accounts_test.dart` | 16 | B7 on both backends: student and faculty accounts (create, edit, delete, login reuse), payments and clearance, special consideration |
+| `test/concurrency_test.dart` | 1 | 50 parallel requests, 35 seats, exactly 35 succeed (offline demo; Firestore version in B9) |
 | `test/data_test.dart` | 6 | Offer list, routine, exams, faculty, prerequisites |
-| `test/widget_smoke_test.dart` | 13 | Every role's screens at phone size, the clash alert and its two buttons, split-lab routine, split-lab seat change (part picker), no Drop button, reason required, one-semester PDF, dark-mode inputs |
-| `test/firebase_login_test.dart` | 9 | Online backend login (B3): hidden email mapping, role check, Dean, disabled account, wrong password, session restore, logout, offline switch |
-| `test/layout_test.dart` | 15 | Every role's screens at 360x740, 320x568 and 360x740 with 1.3x font; fails on any overflow |
+| `test/firebase_login_test.dart` | 9 | Online login (B3): hidden email mapping, role check, Dean, disabled account, wrong password, session restore, logout, offline switch |
+| `test/firebase_reads_test.dart` | 12 | Every Firestore read gives what the offline demo gives (B4) |
+| `test/firebase_advising_test.dart` | 8 | What each advising transaction stores (B5) |
+| `test/firebase_admin_test.dart` | 11 | What requests, clearance, windows, course tools, notices and FAQs store and log (B6) |
+| `test/widget_smoke_test.dart` | 14 | Every role's screens at phone size, the clash alert, split-lab routine and seat change, no Drop button, reason required, one-semester PDF, dark-mode inputs, special consideration and a new account through the screens |
+| `test/layout_test.dart` | 18 | Every role's screens (including Accounts and special consideration) at 360x740, 320x568 and 360x740 with 1.3x font; fails on any overflow |
 
 Plan §19 checklist:
 
@@ -553,13 +557,34 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [ ] Phone check (Hasibur): run the Instructor, Dean and Administrator parts of the phone test script (§3.1) with `dist/EDU-Advising-B6-test.apk`; every action shows in the audit log.
 - Done when: the phone check passes.
 
-#### B7. New features: Accounts screen, special consideration, payments (target 09 Dec)
-- [ ] New `ApiService` methods (also in `MockApiService`, with tests): `createStudent`, `updateStudent`, `deleteStudent`, `createFaculty`, `updateFaculty`, `deleteFaculty`, `fetchFaculty`, `updateFinance`, `addPayment`, `deletePayment`, `applySpecialConsideration`, `withdrawSpecialRequest`, `fetchSpecialRequests`, `decideSpecialRequest`.
-- [ ] Administrator **Accounts** tab: two lists (Students, Faculty) with search; Add (form), Edit (form), Delete (confirm). Creating an account also creates its login (through a second, temporary Firebase app instance so the Administrator stays signed in) with the demo password. Delete removes the records and marks the login `disabled` (the free plan cannot delete another person's login); creating the same username again re-enables it.
-- [ ] Student edit form includes semester, dues, paid amount, required amount and special consideration; saving recalculates clearance. Payment records: add and delete.
-- [ ] Student: "Apply for special consideration" on the clearance page (only when Not cleared): comment required, status shown (Pending / Approved / Rejected), Withdraw while Pending.
-- [ ] Administrator: "Special requests" list (in the Clearance tab): Approve (sets Special consideration) or Reject with a comment; notification to the student; audit entries.
-- Done when: create, read, update and delete work for students, faculty, payments, notices, FAQs and courses, and each shows up for the other roles.
+#### B7. New features: Accounts screen, special consideration, payments — **DONE (04 Dec 2026)**, phone check pending
+- [x] New `ApiService` methods, in both `MockApiService` and `FirebaseApiService` with the same checks and messages (shared in `lib/services/account_rules.dart`): `fetchFaculty`, `createStudent`, `updateStudent`, `deleteStudent`, `createFaculty`, `updateFaculty`, `deleteFaculty`, `updateFinance`, `addPayment`, `deletePayment`, `applySpecialConsideration`, `withdrawSpecialRequest`, `fetchSpecialRequests`, `decideSpecialRequest`. New model `lib/models/special_request.dart`; new audit actions (account, finance, special request, special decision).
+- [x] Administrator **Accounts** tab (2nd of 6 tabs): Students and Faculty lists with search; Add, Edit, Delete. Creating an account also creates its login through a second, temporary Firebase app, so the Administrator stays signed in. The Administrator types the new login's password (at least 6 characters). Delete removes the records and marks the login `disabled`, because the free plan cannot delete another person's login. Creating the same username again re-enables the old login with its old password. A username cannot move between student and faculty. The Dean cannot be deleted. A student with courses cannot be deleted, and their semester cannot change until the courses are dropped.
+- [x] Student account page: profile fields, semester, a special-consideration switch, fees (semester fee, waiver, previous dues, required amount) and payment records (add with transaction ID, amount, type and date; delete). The amount paid is the sum of the payments. Saving fees or payments recalculates dues and clearance in one transaction, and the student gets a notification when the clearance changes.
+- [x] Student: an "Apply for special consideration" card on the clearance page, shown only when advising is not allowed. A comment is required; the card shows the status (Pending / Approved / Rejected / Withdrawn) and offers Withdraw while Pending. The Administrator gets a notification.
+- [x] Administrator: "Special consideration applications" in the Clearance tab, with a pending count. Approve sets Special consideration (the student can advise); Reject takes an optional reason. The student gets a notification, and both actions write audit entries.
+- [x] Rules deployed:
+  - accounts: the Administrator creates only student and faculty logins (never another Administrator or a Dean), may change only name / disabled on a login, and never changes a role;
+  - usernames keep their role;
+  - students: the Administrator creates a student with no courses, edits profile, fee totals and clearance but never the course list, results or CGPA, and deletes only a student without courses; fee summary and payments are Administrator only;
+  - faculty: Administrator only (never the Dean's record);
+  - special requests: a Not cleared student applies only for themselves, as Pending, with the server time, and withdraws only their own pending one; only the Administrator decides a pending one;
+  - notifications: a student may also send "Special consideration request" to the Administrator.
+- [x] Checked live on 04 Dec (37 checks + 5 repeated with real changes; the database was then reseeded).
+  - Allowed: every Administrator action as the app commits it (create student, edit, add and delete payment, create / edit / delete faculty, approve, delete account, reuse a deleted username), and a student applying and withdrawing.
+  - Refused: an Administrator or Dean login made by the Administrator, a student with courses at creation, a student making accounts or logins, CGPA / course-list edits, a role change, disabling the Administrator, a student writing their own payments or fees, faculty changing dues or faculty records, deleting the Dean, deleting a student with courses, a cleared student applying, applying in another's name or as already approved, approving one's own application, a student giving themselves special clearance, deciding a withdrawn application, faculty deciding, and reusing a student username for faculty.
+  - Login creation through the second Firebase app is not covered by the REST probe; the phone check covers it.
+- [x] Tests:
+  - new `test/accounts_test.dart` (16 tests, half on each backend): create / edit / delete students and faculty, login reuse, payments and clearance, special consideration end to end;
+  - the layout tests visit the new screens at 3 sizes;
+  - a new smoke test applies as a student, approves as the Administrator and adds a student through the screens.
+  - 157 tests pass, 1 skipped; `flutter analyze` clean.
+- [ ] Phone check (Hasibur), with `dist/EDU-Advising-B7-test.apk`:
+  1. As Administrator, create a student account and a faculty account; sign in with each on a second phone.
+  2. Delete the faculty account (its login is refused), then create it again (the old password works).
+  3. Add a payment to `233000004` until it is cleared.
+  4. With another Not cleared student, apply for special consideration; approve it as Administrator.
+- Done when: the phone check passes.
 
 #### B8. Live updates (target 09 Dec)
 - [ ] New `ApiService` stream methods: `watchSections`, `watchEnrollments`, `watchStudent`, `watchMyRequests`, `watchRequestsFor`, `watchNotices`, `watchNotifications`, `watchWindows`, `watchSpecialRequests` (the mock gives the same streams from memory).

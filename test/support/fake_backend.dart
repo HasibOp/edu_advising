@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:edu_advising/services/firebase_api_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 
@@ -23,15 +24,28 @@ Future<FakeFirebaseFirestore> seededFirestore() async {
   return db;
 }
 
+/// Logins "created" by the fake backend (email -> password), like Firebase Auth.
+final Map<String, String> createdLogins = {};
+
 /// The online service on a fresh seeded fake Firestore, signed in as [uid].
+/// New logins get the uid `uid-<KEY>`, like the seeded ones.
 Future<FirebaseApiService> fakeOnlineBackend({
   FakeFirebaseFirestore? db,
   String uid = 'uid-233000001',
-}) async =>
-    FirebaseApiService(
-      auth: MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: uid)),
-      firestore: db ?? await seededFirestore(),
-    );
+}) async {
+  createdLogins.clear();
+  return FirebaseApiService(
+    auth: MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: uid)),
+    firestore: db ?? await seededFirestore(),
+    createLogin: (email, password) async {
+      if (createdLogins.containsKey(email)) {
+        throw FirebaseAuthException(code: 'email-already-in-use');
+      }
+      createdLogins[email] = password;
+      return 'uid-${email.split('@').first.toUpperCase()}';
+    },
+  );
+}
 
 /// Same date fields as seed.mjs: ISO text there becomes a Firestore timestamp.
 const _dateFields = {'createdAt', 'decidedAt', 'droppedAt', 'timestamp', 'date', 'opensAt', 'closesAt'};
@@ -63,6 +77,12 @@ Future<void> loadSeed(FakeFirebaseFirestore db, Map<String, dynamic> data) async
       'shortName': u['shortName'],
       'isDean': u['isDean'] ?? false,
       'disabled': false,
+    });
+    await set('usernames/${u['key']}', {
+      'uid': 'uid-${u['key']}',
+      'email': '${(u['key'] as String).toLowerCase()}@eduadvising.app',
+      'username': u['username'],
+      'role': u['role'],
     });
   }
   for (final f in data['faculty'] as List) {

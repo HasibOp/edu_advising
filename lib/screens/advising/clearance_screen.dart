@@ -9,6 +9,7 @@ import '../../utils/formatters.dart';
 import '../../widgets/clearance_card.dart';
 import '../../widgets/common.dart';
 import '../../widgets/edu_app_bar.dart';
+import '../../widgets/special_application_card.dart';
 import '../../widgets/state_views.dart';
 import 'advising_screen.dart';
 
@@ -65,8 +66,10 @@ class ClearanceScreen extends StatelessWidget {
                           '2. If you paid at the bank, upload the deposit slip with the Upload '
                           'Deposit Form.\n'
                           '3. Wait 15-30 minutes, then pull down to check again.\n'
-                          'If you have a special case, contact the Accounts office.',
+                          'If you have a special case, apply for special consideration below.',
                     ),
+                    const SizedBox(height: 12),
+                    SpecialApplicationCard(studentId: student.id),
                     const SizedBox(height: 12),
                     const FilledButton(
                       onPressed: null,

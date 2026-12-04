@@ -1,5 +1,6 @@
 import 'package:edu_advising/main.dart';
 import 'package:edu_advising/models/course.dart';
+import 'package:edu_advising/models/student.dart';
 import 'package:edu_advising/services/advising_rules.dart';
 import 'package:edu_advising/services/catalog.dart';
 import 'package:edu_advising/services/mock_api_service.dart';
@@ -243,6 +244,65 @@ void main() {
     await tester.tap(find.text('Approve').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('Approved'), findsWidgets);
+  });
+
+  testWidgets('special consideration and a new account through the screens', (tester) async {
+    final api = MockApiService(latency: Duration.zero);
+    await start(tester, api: api);
+    await login(tester, 'Student', '233000004');
+    await tester.tap(find.text('Menu').last);
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'Clearance check, regular advising, extra course, waitlist');
+    await scrollTo(tester, find.text('Apply for special consideration'));
+    await tester.tap(find.text('Apply for special consideration'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Paid half, the rest next week');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(find.text('Application sent to the Administrator'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+    expect(find.text('Withdraw application'), findsOneWidget);
+
+    // The Administrator approves it (same backend, new session).
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, api: api);
+    await login(tester, 'Admin', 'admin');
+    expect(find.text('1 pending'), findsOneWidget);
+    await tester.tap(find.text('Special consideration applications'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paid half, the rest next week'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Approve')));
+    await tester.pumpAndSettle();
+    expect(find.text('233000004: special consideration approved'), findsOneWidget);
+    expect(find.text('Approved'), findsOneWidget);
+    await back(tester);
+    await tester.pump(const Duration(seconds: 5)); // let the SnackBar go
+    await tester.pumpAndSettle();
+
+    // Add a student in the Accounts tab.
+    await tester.tap(find.text('Accounts').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add student'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Student ID (9 digits)'), '233000013');
+    await tester.enterText(find.widgetWithText(TextField, 'Full name'), 'Test Student');
+    final password = find.widgetWithText(TextField, 'Password for the new login');
+    await scrollTo(tester, password);
+    await tester.enterText(password, 'secret1');
+    await tester.pumpAndSettle();
+    final create = find.text('Create account');
+    await scrollTo(tester, create);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text('Student account created'), findsOneWidget);
+    await scrollTo(tester, find.text('Test Student'));
+    expect(find.text('Test Student'), findsOneWidget);
+
+    final student = await tester.runAsync(() => api.fetchStudent('233000004'));
+    expect(student!.clearanceStatus, ClearanceStatus.special);
   });
 
   testWidgets('admin: every tab, give clearance', (tester) async {

@@ -2,8 +2,10 @@ import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
 import '../models/portal.dart';
+import '../models/special_request.dart';
 import '../models/student.dart';
 import '../services/api_service.dart';
+import '../services/catalog.dart';
 
 class AdminProvider extends ChangeNotifier {
   AdminProvider(this._api);
@@ -13,11 +15,16 @@ class AdminProvider extends ChangeNotifier {
   AppUser? _user;
   List<Student> _students = [];
   AdvisingWindows? _windows;
+  List<Faculty> _faculty = [];
+  List<SpecialRequest> _specials = [];
   bool _isLoading = false;
   String? _error;
 
   List<Student> get students => _students;
   AdvisingWindows? get windows => _windows;
+  List<Faculty> get faculty => _faculty;
+  List<SpecialRequest> get specialRequests => _specials;
+  int get pendingSpecials => _specials.where((r) => r.isPending).length;
   bool get isLoading => _isLoading;
   String? get error => _error;
 
@@ -29,9 +36,16 @@ class AdminProvider extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final results = await Future.wait([_api.fetchStudents(), _api.fetchWindows()]);
+      final results = await Future.wait([
+        _api.fetchStudents(),
+        _api.fetchWindows(),
+        _api.fetchFaculty(),
+        _api.fetchSpecialRequests(),
+      ]);
       _students = results[0] as List<Student>;
       _windows = results[1] as AdvisingWindows;
+      _faculty = results[2] as List<Faculty>;
+      _specials = results[3] as List<SpecialRequest>;
     } on ApiException catch (e) {
       _error = e.message;
     } finally {
@@ -56,10 +70,19 @@ class AdminProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Approve or reject a special consideration application, then reload
+  /// (the student's clearance may have changed).
+  Future<void> decideSpecial(String requestId, bool approve, String comment) async {
+    await _api.decideSpecialRequest(_user!, requestId, approve, comment);
+    await refresh();
+  }
+
   void clear() {
     _user = null;
     _students = [];
     _windows = null;
+    _faculty = [];
+    _specials = [];
     notifyListeners();
   }
 }

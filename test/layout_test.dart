@@ -180,12 +180,32 @@ void main() {
     testWidgets('administrator screens, $name', (tester) async {
       await start(tester, setup);
       await login(tester, 'Admin', 'admin');
-      for (final tab in ['Windows', 'Content', 'Courses', 'Audit']) {
+      await tap(tester, find.text('Special consideration applications'));
+      await back(tester);
+      for (final tab in ['Accounts', 'Windows', 'Content', 'Courses', 'Audit']) {
         await tap(tester, find.text(tab).last);
         if (tab == 'Content') {
           await tap(tester, find.text('FAQ'));
         }
+        if (tab == 'Accounts') {
+          await tap(tester, find.textContaining('233000001  |'));
+          await back(tester);
+          await tap(tester, find.text('Add student'));
+          await back(tester);
+          await tap(tester, find.text('Faculty'));
+          await tap(tester, find.text('Add faculty'));
+          await back(tester);
+        }
       }
+    });
+
+    testWidgets('not cleared student: special consideration card, $name', (tester) async {
+      await start(tester, setup);
+      await login(tester, 'Student', '233000004');
+      await tap(tester, find.text('Menu').last);
+      await tap(tester, find.text('Clearance check, regular advising, extra course, waitlist'));
+      await scrollTo(tester, find.text('Apply for special consideration'));
+      expect(find.text('Apply for special consideration'), findsOneWidget);
     });
   }
 }

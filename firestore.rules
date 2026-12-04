@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // EDU Advising - Firestore Security Rules.
-// Steps B3-B6: only real app accounts may read; writes are open only where listed below.
+// Steps B3-B7: only real app accounts may read; writes are open only where listed below.
 // Anyone can create a bare login with the app's public key, but only the seed
 // script and the Administrator create users/{uid} documents, so a bare login
 // gets nothing. Each later step opens exactly the writes it needs; the full
@@ -46,8 +46,26 @@ service cloud.firestore {
     }
 
     // Login reads its own profile (needed to check the role and the disabled flag).
+    // B7: the Administrator opens student and faculty accounts (never another
+    // Administrator or a Dean), renames them and disables a deleted account.
+    // Reusing a deleted username keeps its username, key and role.
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if isAdmin()
+        && request.resource.data.role in ['student', 'instructor']
+        && request.resource.data.isDean == false
+        && request.resource.data.disabled == false;
+      allow update: if isAdmin()
+        && resource.data.role in ['student', 'instructor']
+        && resource.data.isDean != true
+        && changedOnly(['name', 'shortName', 'disabled']);
+    }
+
+    // B7: username -> login, written by the Administrator with a new account.
+    match /usernames/{key} {
+      allow create, update: if isAdmin()
+        && request.resource.data.role in ['student', 'instructor']
+        && (resource == null || resource.data.role == request.resource.data.role);
     }
 
     // B4: a student edits only their own contact details and photo.
@@ -61,8 +79,54 @@ service cloud.firestore {
       allow update: if (isStaff() || (isStudent() && me() == studentId))
         && changedOnly(['activeEnrollments', 'lockedGroup']);
       // B6: the Administrator gives, revokes or sets special clearance.
+      // B7: and edits the profile and the fee totals; creates and deletes accounts.
+      // The course list, results and photo are never edited by hand.
       allow update: if isAdmin()
-        && changedOnly(['clearanceStatus', 'clearanceType', 'specialConsideration']);
+        && changedOnly(['clearanceStatus', 'clearanceType', 'specialConsideration',
+                        'name', 'semesterNo', 'batch', 'dept', 'phone', 'email', 'dob',
+                        'bloodGroup', 'presentAddress', 'permanentAddress', 'fatherName',
+                        'motherName', 'emergencyContact', 'dues', 'paidAmount', 'requiredAmount']);
+      allow create: if isAdmin()
+        && request.resource.data.activeEnrollments.size() == 0
+        && request.resource.data.passedCourses.size() == 0;
+      allow delete: if isAdmin()
+        && (!('activeEnrollments' in resource.data) || resource.data.activeEnrollments.size() == 0);
+
+      // B7: fee summary and payments (and clean-up of a deleted account).
+      match /{sub}/{docId} {
+        allow write: if isAdmin() && sub in ['finance', 'payments', 'transcript'];
+      }
+    }
+
+    // B7: faculty accounts (the Dean's record is never deleted).
+    match /faculty/{key} {
+      allow create, update: if isAdmin() && request.resource.data.key == key;
+      allow delete: if isAdmin() && key != 'DRMK';
+    }
+
+    // B7: special consideration. A Not cleared student applies (one comment,
+    // server time); withdraws while pending; the Administrator decides.
+    match /specialRequests/{requestId} {
+      allow create: if isStudent()
+        && request.resource.data.studentId == me()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.decidedBy == null
+        && request.resource.data.decidedAt == null
+        && request.resource.data.keys().hasOnly(['studentId', 'studentName', 'comment', 'status',
+                                                 'createdAt', 'decidedBy', 'adminComment', 'decidedAt'])
+        && get(/databases/$(database)/documents/students/$(me())).data.clearanceStatus == 'notCleared';
+      allow update: if isStudent()
+        && resource.data.studentId == me()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'withdrawn'
+        && request.resource.data.decidedAt == request.time
+        && changedOnly(['status', 'decidedAt']);
+      allow update: if isAdmin()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.decidedAt == request.time
+        && changedOnly(['status', 'decidedBy', 'adminComment', 'decidedAt']);
     }
 
     // B5: seat counters (students when enrolling; faculty and the Dean also the capacity).
@@ -148,9 +212,12 @@ service cloud.firestore {
     // B4: each user may only mark their own notifications as read.
     // B5: faculty and the Dean notify students (added, dropped, waitlist seat).
     // B6: the Administrator (clearance); a student only tells faculty about a new request.
+    // B7: and tells the Administrator about a special consideration application.
     match /notifications/{id} {
       allow create: if (isStaff() || isAdmin()
-          || (isStudent() && request.resource.data.title == 'New extra course request'))
+          || (isStudent() && request.resource.data.title == 'New extra course request')
+          || (isStudent() && request.resource.data.title == 'Special consideration request'
+              && request.resource.data.userId == 'admin'))
         && request.resource.data.read == false
         && request.resource.data.createdAt == request.time;
       allow update: if isMember()

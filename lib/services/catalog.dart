@@ -8,16 +8,46 @@ import '../models/course.dart';
 import '../utils/app_config.dart';
 
 class Faculty {
-  const Faculty({required this.name, required this.shortForm});
+  const Faculty({
+    required this.name,
+    required this.shortForm,
+    this.emailAddress = '',
+    this.phoneNumber = '',
+    this.positionTitle = '',
+  });
 
   final String name;
 
+  /// The login username of the faculty member (for example `TRINA`, `Dr. MK`).
   final String shortForm;
 
-  String get email => 'Not provided';
-  String get phone => 'Not provided';
-  String get position => 'Not provided';
+  /// Contact details as entered by the Administrator (empty when not known).
+  final String emailAddress;
+  final String phoneNumber;
+  final String positionTitle;
+
+  String get email => emailAddress.isEmpty ? 'Not provided' : emailAddress;
+  String get phone => phoneNumber.isEmpty ? 'Not provided' : phoneNumber;
+  String get position => positionTitle.isEmpty ? 'Not provided' : positionTitle;
   String get department => 'Not provided';
+
+  /// The `faculty/{key}` document.
+  factory Faculty.fromJson(Map<String, dynamic> json) => Faculty(
+        name: json['name'] as String,
+        shortForm: json['shortForm'] as String,
+        emailAddress: json['email'] as String? ?? '',
+        phoneNumber: json['phone'] as String? ?? '',
+        positionTitle: json['position'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'key': Catalog.facultyKey(shortForm),
+        'name': name,
+        'shortForm': shortForm,
+        'email': emailAddress,
+        'phone': phoneNumber,
+        'position': positionTitle,
+      };
 
   String get initials {
     final words = name
@@ -55,7 +85,7 @@ class Catalog {
         for (final e in kOffer.entries) e.key: [for (final c in e.value.c) (c.$1, c.$2, c.$3)],
       },
       groups: {for (final e in kOffer.entries) e.key: e.value.n},
-      faculty: [for (final f in kFaculty) (f.$1, f.$2)],
+      faculty: [for (final f in kFaculty) Faculty(name: f.$1, shortForm: f.$2)],
       prerequisites: kPrereq,
       exams: kExam,
     );
@@ -67,7 +97,7 @@ class Catalog {
     required List<RoutineRow> routine,
     required Map<int, List<OfferCourse>> courses,
     required Map<int, int> groups,
-    required List<(String name, String short)> faculty,
+    required List<Faculty> faculty,
     required Map<String, List<String>> prerequisites,
     required Map<int, List<(int, String)>> exams,
   }) {
@@ -92,9 +122,8 @@ class Catalog {
       }
     }
     for (final f in faculty) {
-      final member = Faculty(name: f.$1, shortForm: f.$2);
-      _faculty.add(member);
-      _facultyByKey[facultyKey(f.$2)] = member;
+      _faculty.add(f);
+      _facultyByKey[facultyKey(f.shortForm)] = f;
     }
     _days = days;
     _groups = groups;
@@ -160,6 +189,24 @@ class Catalog {
   }
 
   Faculty? facultyByShort(String shortForm) => _facultyByKey[facultyKey(shortForm)];
+
+  /// Adds or replaces one faculty member (Accounts screen), keeping the list order.
+  void upsertFaculty(Faculty f) {
+    final key = facultyKey(f.shortForm);
+    final i = _faculty.indexWhere((x) => facultyKey(x.shortForm) == key);
+    if (i < 0) {
+      _faculty.add(f);
+    } else {
+      _faculty[i] = f;
+    }
+    _facultyByKey[key] = f;
+  }
+
+  void removeFaculty(String shortForm) {
+    final key = facultyKey(shortForm);
+    _faculty.removeWhere((x) => facultyKey(x.shortForm) == key);
+    _facultyByKey.remove(key);
+  }
 
   String facultyName(String shortForm) => facultyByShort(shortForm)?.name ?? shortForm;
 
