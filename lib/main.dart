@@ -1,6 +1,8 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'firebase_options.dart';
 import 'providers/admin_provider.dart';
 import 'providers/advising_provider.dart';
 import 'providers/auth_provider.dart';
@@ -12,7 +14,9 @@ import 'services/mock_api_service.dart';
 import 'utils/app_config.dart';
 import 'utils/app_theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(EduAdvisingApp(api: MockApiService()));
 }
 

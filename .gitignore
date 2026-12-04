@@ -10,3 +10,11 @@ build/
 .vscode/
 *.log
 dist/
+
+# Firebase: never commit keys or local tooling output
+*service-account*.json
+*-firebase-adminsdk-*.json
+node_modules/
+.firebase/
+firebase-debug.log
+firestore-debug.log

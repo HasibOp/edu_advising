@@ -1,6 +1,6 @@
 # EDU Advising: Status and Roadmap
 
-Status as of **03 Dec 2026**. For the team (Anamur, Hasibur, Sumi, Tarin) and
+Status as of **04 Dec 2026**. For the team (Anamur, Hasibur, Sumi, Tarin) and
 for any AI assistant working on this repository.
 
 **Sources of truth, in this order:**
@@ -8,6 +8,11 @@ for any AI assistant working on this repository.
    The team changed two rules after the plan was written, see §2.4 ("Changes to the plan").
 2. This file: what is built, what is left, how to run it, and the open decisions.
 3. The code itself.
+
+> **IMPORTANT: no AI in GitHub Contributors.** Claude must never appear in the Contributors list of `HasibOp/edu_advising`.
+> Never put `Co-Authored-By: Claude` (or any AI name, "Generated with ...", or `noreply@anthropic.com`) in a commit message, a commit author, or a pull request.
+> This laptop has a git hook that removes such lines automatically and blocks a push that still contains one (`tool/git-hooks/`, see §1 "Commit and push").
+> Before every push, check: `git log origin/main..HEAD --format=%B | grep -ci co-authored` must print `0`.
 
 Status labels:
 - **DONE**: built and checked.
@@ -25,7 +30,7 @@ Status labels:
 | 1 | Real university data in the app | n/a | DONE (4 lab sections have no time, see Phase 1) |
 | 2 | Frontend, all screens on dummy data (Plan §17 Phase A) | **01 Nov 2026** | DONE |
 | 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code done; phone test, data spot-check and screenshots remain (§3) |
-| 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | TODO (nothing started) |
+| 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | IN PROGRESS: requirements agreed 04 Dec (Phase 4, §4.0) |
 | 5 | Report, demo video, viva (Plan §17 Phase C) | **12-13 Dec 2026** | TODO |
 
 Facts from the plan (Plan §1, §13):
@@ -50,7 +55,7 @@ Facts from the plan (Plan §1, §13):
 | 3 | Spot-check routine, exam routine and offer list against the source PDFs, semesters 4, 10 and 11 (§3.2) | TBD | Plan §19 requires it |
 | 4 | Fill the 4 lab sections that have no time (§Phase 1) | TBD | They show "TBA" |
 | 5 | Take a screenshot of every screen for the report (§3.3) | TBD | Plan §17 step 12 |
-| 6 | Answer the open decisions (§ Open decisions) | Team | Special consideration for students, faculty contact data, task owners |
+| 6 | Answer the open decisions (§ Open decisions) | Team | Faculty contact data; class times of the 4 "TBA" lab sections |
 | 7 | Backend (Phase 4) | TBD | Due 13 Dec |
 | 8 | Report, video, viva (Phase 5) | All four | Due 12-13 Dec |
 
@@ -146,6 +151,16 @@ git push
 ```
 
 `dist/` and `build/` are ignored, so the APK is not pushed. Share the APK by cable or Drive.
+
+**IMPORTANT, once per laptop: turn on the git hooks that keep AI tools out of GitHub Contributors.**
+
+```
+git config core.hooksPath tool/git-hooks
+```
+
+- `tool/git-hooks/commit-msg` removes any `Co-Authored-By: Claude` (or other AI) line from every commit message.
+- `tool/git-hooks/pre-push` refuses to push if a commit still credits an AI tool, and says how to fix it.
+- Turned on for `E:\edu_advising` on 04 Dec 2026. Check with `git config --get core.hooksPath` (must print `tool/git-hooks`).
 
 ---
 
@@ -393,39 +408,166 @@ Run it once per phone. Note anything that looks wrong or crashes, with a screens
 
 ---
 
-## Phase 4: Backend, due 13 Dec 2026 (TODO, nothing started)
+## Phase 4: Backend, due 13 Dec 2026 (IN PROGRESS: requirements agreed 04 Dec)
 
-Current state:
-- No Firebase packages in `pubspec.yaml`.
-- No `firebase.json`, `firestore.rules`, `functions/` or `google-services.json`.
+Faculty announcement (backend phase): the app must talk to a real backend and database; **CRUD (create, read, update, delete) must be shown**; every feature in the proposal must work; the stack must match the proposal (Firebase). Deadline **13 Dec 2026**.
+
+Current state (04 Dec 2026):
+- No Firebase packages in `pubspec.yaml`; no `firebase.json`, `firestore.rules` or `google-services.json`.
 - No `ApiService` implementation other than `MockApiService`.
+- This PC has Node 24, the Firebase CLI 15.26 (logged in as the project owner) and the FlutterFire CLI 1.5.0. The service-account key is at `E:\edu_advising_secrets\service-account.json` (outside the repository; `.gitignore` also blocks key files).
 
-**Goal (Plan §11, §17 Phase B):** a `FirebaseApiService implements ApiService`, with the same methods, plugged into `main.dart`. Screens and providers must not need changes.
+### 4.0 Backend decisions (Hasibur, 04 Dec 2026)
 
-Work in the plan's order:
+| Topic | Decision | What it means |
+|---|---|---|
+| Firebase plan | **Spark (free, no card)** | No Cloud Functions, no Cloud Storage, no server push. Uses the plan's fallback (Plan §11): Firestore transactions run in the app, and **Security Rules** protect the data |
+| Firebase project | **New project**; Hasibur creates it in the console and logs in to the Firebase CLI on this PC; the rest is scripted | Step 4.1 |
+| Login | **Same usernames** (`233000001`, `TRINA`, `Dr. MK`, `admin`), mapped to hidden emails (for example `233000001@eduadvising.app`); **one demo password for every seeded account** | The role selector stays; a wrong role is rejected |
+| Platforms | **Android only** (APK) | No web build of the backend version |
+| Account CRUD | **New Accounts screen for the Administrator**: add, edit, delete **students and faculty**, including their login | New feature, not in the plan. On Spark the app cannot delete another person's login, so delete removes the records and blocks the login |
+| Dues | **Administrator edits** dues, paid amount and required amount (and payment records) in the Accounts screen; clearance follows the rules in Plan §3 | More CRUD |
+| Live updates | **Yes**: seats, notices, notifications and request status update on screen by themselves (Firestore listeners) | `ApiService` gets `watch...` methods; some providers change |
+| Window dates | **Information only**, as today; the on/off switch decides | Open decision 4 answered |
+| Special consideration | **Students can apply** in the app with a comment; the Administrator approves or rejects (Plan §10.10 `clearanceRequests`) | Open decision 1 answered; new student and admin UI |
+| Faculty accounts | **All 55 faculty** get a login (username = short form) | Seeded from `kFaculty` |
+| Offline demo mode | **Yes**: a hidden switch on the login screen runs the dummy-data version (`MockApiService`), as a backup if the internet fails at the viva | Default is Firebase |
+| Push notifications | **In-app only** (live list + bell badge); no FCM push on Spark | Say so in the viva |
+| FAQ bot | **Keyword bot only**; no AI step (it would need a Cloud Function, and a key must never be in the app) | Admin edits still show in the bot |
+| Profile photo | Stored as a small compressed image inside the student's Firestore document (Storage needs Blaze) | Survives a restart |
+| Who builds | **Claude builds the whole backend**; the team learns it from a short viva guide per part | Open decision 5 answered |
 
-| Step | Work | ApiService methods | Plan | Done when |
-|---|---|---|---|---|
-| 4.1 | Create the Firebase project, run `flutterfire configure`, add packages (`firebase_core`, `firebase_auth`, `cloud_firestore`, `cloud_functions`, `firebase_messaging`, `firebase_storage`) | n/a | §13 | App starts with Firebase initialised |
-| 4.2 | Auth and roles: `users` collection with `role` and `isDean` | `login` | §10.1, §15 | Real passwords; wrong role is rejected |
-| 4.3 | Seed Firestore from `kOffer`, `kRoutine`, `kExam`, `kFaculty`, `kPrereq` and the demo students | n/a | §10.2-10.5, §10.13-10.14 | Collections match the Dart data |
-| 4.4 | Students, clearance, transcript, finance | `fetchStudent(s)`, `updateContact`, `fetchTranscript`, `fetchFinance`, `setClearance` | §3, §10.2, §10.8-10.9 | Clearance rules as in Plan §3 |
-| 4.5 | **Advising core**: one transaction; validation order clearance, window, lock, prerequisite, seat; then class-time and exam-day clashes, which throw `ConflictException` unless `acceptConflicts` is true; **no credit limit**; enrollment ID `{studentId}_{sectionId}`; place the student in the first part of a split lab that has a seat | `fetchSections`, `fetchEnrollments`, `enrollSelected` | §5, §6, §10.5-10.6 | **Concurrency test on Firestore: 50 requests, 35 seats (largest legal room), exactly 35** |
-| 4.6 | Waitlist ordered by server timestamp; promotion inside the drop transaction, **accepting clashes**; `joinWaitlist` warns on clashes | `fetchWaitlist`, `fetchSectionWaitlist`, `joinWaitlist`, `leaveWaitlist` | §6, §10.7 | First in line is enrolled when a seat frees |
-| 4.7 | Faculty and Dean tools; Dean bypass written to the audit log; staff advising checks the windows; `changeSeats` takes an optional `partNo` (one part of a split lab, null = first part) | `staffAdvise`, `staffDrop`, `changeSeats`, `fetchSectionEnrollments` | §2, §11 | Permission matrix (Plan §15) holds |
-| 4.8 | Extra-course requests, one per course (doc ID `{studentId}_{courseCode}_{kind}`); approval needs the Extra window, rejecting does not; creating a request warns on clashes, approving does not | `createExtraRequest`, `withdrawExtraRequest`, `decideExtraRequest`, `fetchMyRequests`, `fetchRequestsFor` | §4, §10.11 | Withdraw only while Pending |
-| 4.9 | Windows and the Administrator's course tools | `fetchWindows`, `updateWindows`, `saveCourse`, `deleteCourse`, `addSectionGroup`, `deleteSectionGroup` | §10.12 | Closing a window blocks actions immediately |
-| 4.10 | Notices and push notifications (FCM) | `fetchNotices`, `saveNotice`, `deleteNotice`, `fetchReadNoticeIds`, `markNoticeRead`, `fetchNotifications`, `markNotificationsRead` | §10.15, §11 triggers | Push on new notice, request decided, waitlist promotion |
-| 4.11 | FAQ (the keyword bot already works; optional LLM step through a Cloud Function, never a key in the app) | `fetchFaqs`, `saveFaq`, `deleteFaq` | §16 | Admin edits show up in the bot |
-| 4.12 | Security Rules: clients never write `enrolled`, `lockedSection` or `clearanceStatus` | n/a | §12 | Rules tested with the emulator suite |
-| 4.13 | Audit log for every action listed in Plan §10.17 | `fetchAuditLogs` | §10.17 | Dean and admin can read it; only functions write it |
-| 4.14 | Profile photo upload (Storage): upload the bytes, store the download URL in `photoUrl` | `updatePhoto` | §10.1 | Photo shows on Profile after a restart |
+### 4.1 How the backend works (Spark plan)
+
+- The app talks to Firebase directly: **Firebase Auth** checks the password, **Cloud Firestore** stores all data. There is no server code (Cloud Functions need the paid plan).
+- Every rule that protects data (seats, roles, clearance, windows, section lock, prerequisites) runs in **two places**: in the app, inside a **Firestore transaction**, and again in **Firestore Security Rules**, which Firebase checks on its own servers and the app cannot skip.
+- A transaction reads the current documents, checks them, and writes all changes at once. If another phone changed one of those documents in the meantime, Firestore throws the work away and runs it again with the new data. That is why two students can never take the same last seat.
+- A new class `FirebaseApiService implements ApiService` replaces `MockApiService`. Screens keep calling the same methods and show the same messages.
+- Live updates use Firestore listeners (`snapshots()`): when a document changes on the server, every phone that shows it gets the new version within about a second.
+
+### 4.2 Firestore data model
+
+| Collection / document | Document ID | Main fields | Who writes it |
+|---|---|---|---|
+| `users/{uid}` | Firebase Auth uid | `username` (`233000001`, `TRINA`, `Dr. MK`, `admin`), `role` (`student`/`instructor`/`admin`), `isDean`, `name`, `shortName`, `disabled` | Seed script; Administrator (Accounts screen) |
+| `usernames/{key}` | lower-case username without spaces (`233000001`, `trina`, `dr.mk`, `admin`) | `uid`, `email` (hidden login email) | Seed script; Administrator |
+| `students/{studentId}` | `233000001` | name, batch, dept, `semesterNo`, cgpa, creditsDone, `passedCourses[]`, `lockedGroup` (null or section number), clearance (`clearanceStatus`, `clearanceType`, `specialConsideration`, `requiredAmount`, `paidAmount`, `dues`), profile fields, `photo` (small JPEG as text) | Student (own contact details and photo only); enrolment transactions (`lockedGroup`); Administrator |
+| `students/{id}/transcript/{courseCode}` | course code | title, credits, semesterNo, term, grade, gradePoint | Seed script; Administrator |
+| `students/{id}/finance/summary` | `summary` | semesterFee, waiver, previousDues, paid, requiredAmount | Administrator |
+| `students/{id}/payments/{auto}` | auto | date, amount, type, txnId, verifiedBy | Administrator |
+| `faculty/{shortKey}` | short form key (`trina`, `dr.mk`) | name, shortForm, email, phone, position (shown as "Not provided" until known) | Seed script; Administrator |
+| `courses/{code}` | `CSE443` | code, title, credits | Seed script; Administrator |
+| `sections/{sectionId}` | `CSE443-10-1` (same IDs as today) | courseCode, title, credits, semesterNo, groupNo, `parts` (map: `"1": {capacity, enrolled}`, `"11": {...}`), `facultyShorts[]`, `prereqs[]`, `roomCapacity` per part | Seed script; seat counts only inside enrolment/drop transactions; Administrator (course tools); faculty/Dean (seat change) |
+| `enrollments/{studentId}_{sectionId}` | as before | studentId, sectionId, courseCode, title, credits, semesterNo, groupNo, `sectionNo` (the part the student sits in), type (`REGULAR`/`EXTRA`), status (`ENROLLED`/`DROPPED`), createdAt (server time), byUser, droppedBy, droppedAt | Enrolment and drop transactions only |
+| `waitlist/{studentId}_{sectionId}` | as named | studentId, sectionId, createdAt (server time, decides the order) | Student (join/leave); drop transaction (promotion) |
+| `extraRequests/{studentId}_{courseCode}_{kind}` | as before | all fields of today's `ExtraRequest`, plus `facultyShorts[]` of the section so faculty can query their requests | Student (create/withdraw); faculty/Dean (decide) |
+| `specialRequests/{auto}` | auto | studentId, studentName, comment, status (`PENDING`/`APPROVED`/`REJECTED`), decidedBy, adminComment, createdAt | Student (create/withdraw); Administrator (decide) |
+| `settings/windows` | `windows` | regularOpen, extraOpen, opensAt, closesAt | Administrator |
+| `routine/{auto}` | auto | day, type (T/L), time, room, course, section, facultyShort, semesterNo (667 slots from `kRoutine`) | Seed script |
+| `exams/{semesterNo}` | `1`..`11` | list of {dayNo, courseCode} from `kExam` | Seed script |
+| `prerequisites/{code}` | course code | required[] from `kPrereq` | Seed script; Administrator |
+| `notices/{auto}` | auto | title, body, category, pinned, createdBy, createdAt | Administrator |
+| `noticeReads/{username}` | username key | `ids[]` of notices this user has read | That user |
+| `faqs/{auto}` | auto | question, answer, category, keywords[] | Administrator |
+| `notifications/{auto}` | auto | userId (username), title, body, read, createdAt | The app of whoever causes the event (for example faculty deciding a request writes one for the student) |
+| `auditLogs/{auto}` | auto | actorId, actorRole, action, targetId, details, bypassedClearance, timestamp (server) | Written in the same transaction as each action; **nobody can edit or delete** |
+
+Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+status), waitlist (sectionId+createdAt), extraRequests (studentId+createdAt, facultyShorts array-contains+createdAt), notifications (userId+createdAt), auditLogs (timestamp desc), sections (semesterNo+courseCode), specialRequests (status+createdAt).
+
+### 4.3 Steps (mark each one DONE with the date when it is finished)
+
+**IMPORTANT for every step:** commits and pushes must **never** contain `Co-Authored-By: Claude` or any other AI credit, so that **Claude never appears in GitHub Contributors** (see the rule at the top of this file).
+
+#### B1. Firebase setup — **DONE (04 Dec 2026)**
+- [x] Firebase project `edu-advising` on the free Spark plan; Firestore `(default)` (Standard) and Email/Password sign-in enabled.
+- [x] Firebase CLI logged in on the E: laptop; FlutterFire CLI 1.5.0 installed; service-account key saved outside the repository.
+- [x] `flutterfire configure` for Android: `lib/firebase_options.dart`, `android/app/google-services.json`, `firebase.json`, Google services Gradle plugin.
+- [x] Packages `firebase_core`, `firebase_auth`, `cloud_firestore`; `main.dart` initialises Firebase.
+- [x] `.gitignore` blocks key files, `node_modules/` and Firebase logs; `tool/seed/` created with `firebase-admin`.
+- [x] Debug APK builds; `flutter analyze` clean; 74 tests pass.
+
+#### B2. Seed data and accounts (target 05 Dec)
+- [ ] `tool/export_seed_test.dart` (run with `flutter test`): starts today's `MockApiService` and the `Catalog`, and writes everything to `tool/seed/seed_data.json` (sections with simulated seats, routine, exams, faculty, prerequisites, courses, 12 demo students with transcripts and finance, the demo enrolments, waitlist entry, extra requests, notices, FAQs, notifications, windows, audit entries). Firebase then starts with exactly the same demo data as the offline app.
+- [ ] `tool/seed/seed.mjs` (Node + `firebase-admin`): reads the JSON and writes the collections of §4.2 in batches of 400; creates the 68 logins (12 students, 55 faculty, `admin`) with hidden emails `<username>@eduadvising.app` and the one demo password; writes `users` and `usernames`; `--reset` deletes all data first so the database can be reset before the demo.
+- [ ] Section documents get `facultyShorts[]` (from the routine) and `prereqs[]` (from `kPrereq`), so rules and queries do not need the routine.
+- [ ] Run the seed on `edu-advising`; check document counts in the Firebase console against the Dart data (sections, 667 routine slots, 55 faculty, 12 students).
+- Done when: the console shows every collection, and signing in with `233000001` and the demo password works through the REST API.
+
+#### B3. Login, logout and the offline switch (target 05 Dec)
+- [ ] `FirebaseApiService.login`: username -> `usernames/{key}` -> hidden email -> `signInWithEmailAndPassword`; read `users/{uid}`; reject a wrong role ("This account is not a Student account") and a `disabled` account; keep today's error messages ("No student account found for ...", "Wrong password").
+- [ ] Logout signs out of Firebase Auth (today logout only clears the providers).
+- [ ] The app restores the last login when it is opened again (Firebase keeps the session).
+- [ ] Hidden offline switch on the login screen (long-press the EDU seal): "Offline demo mode" uses `MockApiService`; the login screen shows a small "Offline demo" label while it is on.
+- [ ] `main.dart` chooses `FirebaseApiService` by default.
+- Done when: all four demo roles sign in with the real password on the phone; a wrong password and a wrong role are refused.
+
+#### B4. Read data from Firestore (target 06 Dec)
+- [ ] `Catalog` loads routine, exams, faculty and prerequisites from Firestore once after login (cached on the phone by Firestore); offline mode keeps the bundled data.
+- [ ] Read methods: `fetchStudent(s)`, `fetchTranscript`, `fetchFinance`, `fetchSections`, `fetchEnrollments`, `fetchSectionEnrollments`, `fetchWaitlist`, `fetchSectionWaitlist`, `fetchMyRequests`, `fetchRequestsFor`, `fetchWindows`, `fetchAuditLogs`, `fetchNotices`, `fetchReadNoticeIds`, `fetchFaqs`, `fetchNotifications`.
+- [ ] Converters between Firestore documents and today's models (`fromFirestore` / `toFirestore`), timestamps converted to `DateTime`.
+- [ ] Simple updates: `updateContact`, `updatePhoto` (resize to at most 256 px and JPEG 70%, stored in the student document), `markNoticeRead`, `markNotificationsRead`.
+- Done when: every screen of every role shows the Firestore data (same as the offline demo), and a contact edit survives an app restart.
+
+#### B5. Advising core: enrol, drop, waitlist, seats (target 07 Dec)
+- [ ] `enrollSelected` and `staffAdvise` in **one Firestore transaction**: read window, student, sections and the student's active enrolments; check in this order: clearance (Dean skips it and the bypass is logged), window, own semester / own course (faculty) or any (Dean), section lock, already taken, prerequisites, seat; then class-time and exam-day clashes -> `ConflictException` unless `acceptConflicts`; then write enrolments (part with a free seat), seat counters, `lockedGroup`, audit entry, notification. All or nothing.
+- [ ] `staffDrop`: transaction marks the enrolment `DROPPED`, frees the seat, clears `lockedGroup` when no regular course is left, then promotes the first student in the waitlist for that section (clashes accepted) in the same transaction; notifications to the dropped and the promoted student; audit entries.
+- [ ] `joinWaitlist` (clash warning, rejects if a seat is free or already enrolled), `leaveWaitlist`.
+- [ ] `changeSeats` with `partNo`: not below enrolled, not above room capacity; a seat increase promotes from the waitlist.
+- [ ] A duplicate tap cannot enrol twice (the enrolment ID is fixed: `{studentId}_{sectionId}`).
+- Done when: the advising flow tests pass against `FirebaseApiService` on the emulator (B9), and two phones enrolling in the last seat at the same time give one success and one "full".
+
+#### B6. Requests, clearance, windows, admin tools, notices, FAQ (target 08 Dec)
+- [ ] Extra-course requests: create (window open, reason required, one per course and kind, clash warning), withdraw (only while Pending), decide (approve needs the Extra window and enrols as `EXTRA` in a transaction; reject always allowed; faculty only for own courses, Dean any); notifications to the student and to the course's faculty.
+- [ ] `setClearance` (Give, Revoke, Special) with audit entries; clearance recalculated from dues / paid / required amount with `ClearanceRules.evaluate`.
+- [ ] `updateWindows` with the date-order check and audit entries.
+- [ ] Course tools: `saveCourse`, `deleteCourse`, `addSectionGroup`, `deleteSectionGroup` (refuse when students are enrolled), audit entries.
+- [ ] Notices CRUD (`saveNotice`, `deleteNotice`, read marks) and FAQ CRUD (`saveFaq`, `deleteFaq`); the keyword bot reads FAQs from Firestore.
+- [ ] Audit log: every action of Plan §10.17 writes one entry in the same transaction or batch.
+- Done when: every Instructor, Dean and Administrator action of the phone test script (§3.1) works on Firebase and shows in the audit log.
+
+#### B7. New features: Accounts screen, special consideration, payments (target 09 Dec)
+- [ ] New `ApiService` methods (also in `MockApiService`, with tests): `createStudent`, `updateStudent`, `deleteStudent`, `createFaculty`, `updateFaculty`, `deleteFaculty`, `fetchFaculty`, `updateFinance`, `addPayment`, `deletePayment`, `applySpecialConsideration`, `withdrawSpecialRequest`, `fetchSpecialRequests`, `decideSpecialRequest`.
+- [ ] Administrator **Accounts** tab: two lists (Students, Faculty) with search; Add (form), Edit (form), Delete (confirm). Creating an account also creates its login (through a second, temporary Firebase app instance so the Administrator stays signed in) with the demo password. Delete removes the records and marks the login `disabled` (the free plan cannot delete another person's login); creating the same username again re-enables it.
+- [ ] Student edit form includes semester, dues, paid amount, required amount and special consideration; saving recalculates clearance. Payment records: add and delete.
+- [ ] Student: "Apply for special consideration" on the clearance page (only when Not cleared): comment required, status shown (Pending / Approved / Rejected), Withdraw while Pending.
+- [ ] Administrator: "Special requests" list (in the Clearance tab): Approve (sets Special consideration) or Reject with a comment; notification to the student; audit entries.
+- Done when: create, read, update and delete work for students, faculty, payments, notices, FAQs and courses, and each shows up for the other roles.
+
+#### B8. Live updates (target 09 Dec)
+- [ ] New `ApiService` stream methods: `watchSections`, `watchEnrollments`, `watchStudent`, `watchMyRequests`, `watchRequestsFor`, `watchNotices`, `watchNotifications`, `watchWindows`, `watchSpecialRequests` (the mock gives the same streams from memory).
+- [ ] Providers subscribe while a user is signed in and cancel on logout; screens that show seats, requests, notices and notifications rebuild on each change.
+- [ ] Bell badge and "NEW" notice badge update without a refresh.
+- Done when: with two phones, an enrolment on one lowers the seat count on the other within a few seconds, and a new notice appears on a student phone without touching it.
+
+#### B9. Security Rules, indexes and tests (target 10 Dec)
+- [ ] `firestore.rules`: signed-in only; role from `users/{uid}`; students read and write only their own data (contact fields and photo only); seat counters change only together with a matching enrolment or drop in the same transaction (`getAfter`), never above capacity; enrolment create checks window, clearance (or Dean), own semester, section lock and prerequisites (`passedCourses` has all `prereqs`); faculty only for sections whose `facultyShorts` has their short form, Dean any; settings, courses, notices, FAQs and accounts: Administrator only; audit logs: create only, `actorId` must be the signed-in user, no update or delete.
+- [ ] `firestore.indexes.json` with the indexes of §4.2; deploy rules and indexes with `firebase deploy --only firestore`.
+- [ ] Rules tests with the Firestore emulator (`@firebase/rules-unit-testing`, Node): a student cannot write another student, cannot raise seats, cannot enrol when not cleared, when the window is closed, or into a full section; faculty cannot touch other courses; nobody can edit the audit log.
+- [ ] **Concurrency test on the Firestore emulator**: 50 parallel enrolment transactions on a 35-seat section -> exactly 35 enrolled, seat counter 35, no duplicates (Node script using the same transaction steps and the real rules).
+- [ ] Dart tests for `FirebaseApiService` with `fake_cloud_firestore` and `firebase_auth_mocks`, reusing the acceptance tests of `advising_flow_test.dart`; the existing 74 tests keep passing on `MockApiService`.
+- Done when: all rules tests, the concurrency test and all Dart tests pass; the rules are deployed.
+
+#### B10. Phone test, APK, documents (target 11 Dec)
+- [ ] Reset the database with `seed.mjs --reset`; build the release APK; install it on two phones; run the phone test script (§3.1) on Firebase, plus the two-phone live-update and last-seat tests, and the offline switch in flight mode.
+- [ ] Screenshots of every screen (also for the report, §3.3).
+- [ ] Viva guide (`docs/`): one page each for login and roles, the data model (ER diagram), the enrolment transaction and seat protection, Security Rules, CRUD screens, live updates, and the Spark-plan limits (no push, no server code).
+- [ ] Update this file: every step marked DONE, test counts, known limits.
+- [ ] Commit and push **without any AI co-author line**; check `git log origin/main --format=%B | grep -ci co-authored` prints 0.
+- Done when: the APK on the phones works against Firebase and the documents are ready for the report (12 Dec) and the viva (13 Dec).
+
+### 4.4 Spark-plan limits (say these honestly in the viva)
+- No push notifications to a closed app (needs Cloud Functions); notifications appear inside the app, live.
+- No server code: checks run in the app's transaction and again in Security Rules.
+- Deleting an account blocks its login but does not delete the login itself.
+- No AI step in the FAQ bot.
+- Free quota: 50,000 reads and 20,000 writes a day; enough for the demo (seeding uses about 2,000 writes).
 
 Notes for Phase 4:
-- If the Blaze plan is not available, use the plan's fallback (Plan §11): client-side Firestore transactions, Security Rules, and waitlist promotion inside the drop transaction.
-- `MockApiService` documents the expected behaviour of each method; read it before writing the Firebase version. The tests in `test/advising_flow_test.dart` and `test/concurrency_test.dart` can be pointed at the new service: they are the acceptance tests.
+- `MockApiService` documents the expected behaviour of each method; the tests in `test/advising_flow_test.dart` and `test/concurrency_test.dart` are the acceptance tests for the Firebase version.
 - Indexes needed: Plan §10, "Indexes you will need".
 - Screens only know `ApiService` and `ApiException` / `ConflictException`. Keep the user-facing messages the same.
+- Spark free limits (50,000 reads and 20,000 writes a day) are enough for the demo; seeding uses about 2,000 writes.
+- Never commit the service-account key, and never put any secret key in the app.
 
 ---
 
@@ -445,11 +587,10 @@ From Plan §17 Phase C and the course outline (Plan §1):
 
 Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 without prerequisite, clashes only warn, room capacities 35 and 28, staff advising and approval respect the windows (Dean included, confirmed 28 Oct), PDF on 9 screens (changed to all 14 on 28 Oct), deposit form link, group number 6 (no name).
 
-1. **Special consideration for students**: should a student be able to apply in the app, with the Administrator approving? Today only the Administrator marks it. The team said it will answer later.
-2. Real faculty emails, phones and positions (Plan §21 item 3). Until then the directory shows "Not provided".
-3. The 4 lab sections with no time in the routine (EEE 112.6, CSE 212.6, EEE 214.8, CSE 312.5): what are their class times?
-4. Should the Administrator's open and close dates switch the windows automatically in Phase 4, or stay informational?
-5. Who owns which Phase 3, 4 and 5 task: the plan names only Anamur, as frontend lead.
+Answered on 04 Dec 2026 (recorded in Phase 4, §4.0): students can apply for special consideration; window dates stay informational; Claude builds the backend and the team learns it from a viva guide.
+
+1. Real faculty emails, phones and positions (Plan §21 item 3). Until then the directory shows "Not provided".
+2. The 4 lab sections with no time in the routine (EEE 112.6, CSE 212.6, EEE 214.8, CSE 312.5): what are their class times?
 
 ## Known minor issues (not fixed, low priority)
 
@@ -488,7 +629,7 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 
 ## Rules for AI assistants on this repository
 
-- Requirements come from `EDU_Advising_Plan.md` plus the team decisions in §2.4. Do not add features, roles or rules that are not there; if something is unclear, list it under "Open decisions" and ask.
+- Requirements come from `EDU_Advising_Plan.md` plus the team decisions in §2.4 and the backend decisions in Phase 4, §4.0. Do not add features, roles or rules that are not there; if something is unclear, list it under "Open decisions" and ask.
 - Never put real student IDs or names in the app (Plan §9). Use the dummy IDs `233000001`-`233000012`.
 - Do not edit the generated files `offer_data.dart`, `routine_data.dart`, `exam_data.dart` and `faculty_data.dart` by hand. Change `resources/` and run `python tool/generate_data.py`.
 - Screens must not call Firebase directly. Everything goes through `ApiService`.
@@ -497,5 +638,5 @@ Answered on 27 Oct 2026 (recorded in §2.4): no credit limit, CSE 464/466 withou
 - Do not claim the app works "on a phone" until the phone test script (§3.1) has been run on a device.
 - Update this file when a task changes status.
 - Build settings are in §1: `H:` laptop SDK `D:\Android\Sdk`, JDK `D:\Android Studio\jbr`; `E:` laptop SDK `C:\AndroidSdk`, JDK `C:\Program Files\Java\jdk-23`. Do not install a second JDK or SDK.
-- Never add `Co-Authored-By: Claude` or any other AI attribution to commit messages or pull requests (decided 03 Dec 2026).
+- **IMPORTANT (decided 03 Dec 2026): never add `Co-Authored-By: Claude` or any other AI attribution to commit messages, commit authors or pull requests. Claude must never appear in GitHub Contributors.** Check before every push (see the box at the top of this file).
 - The first laptop has 8 GB RAM. Prefer `flutter run` on a USB phone or `-d chrome` over the emulator.

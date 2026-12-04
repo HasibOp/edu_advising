@@ -1,0 +1,11 @@
+#!/bin/sh
+# Removes AI credit lines from every commit message, so no AI tool
+# ever shows up in the GitHub Contributors list of this repository.
+# Turn on once per laptop:  git config core.hooksPath tool/git-hooks
+msg_file="$1"
+tmp="$msg_file.tmp"
+grep -v -i -E '^[[:space:]]*co-authored-by:.*(claude|anthropic|openai|copilot|chatgpt|gemini|noreply@anthropic\.com)|generated with \[?claude|🤖 generated with' "$msg_file" > "$tmp"
+# drop trailing blank lines left behind
+sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$tmp" > "$msg_file"
+rm -f "$tmp"
+exit 0

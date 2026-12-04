@@ -1,0 +1,12 @@
+{
+  "name": "edu-advising-seed",
+  "private": true,
+  "description": "Loads the EDU Advising data and demo accounts into Firebase (run once).",
+  "type": "module",
+  "scripts": {
+    "seed": "node seed.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

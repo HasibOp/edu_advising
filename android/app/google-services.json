@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "574151334647",
+    "project_id": "edu-advising",
+    "storage_bucket": "edu-advising.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:574151334647:android:59c221a36e7791d55351f2",
+        "android_client_info": {
+          "package_name": "com.eduadvising.edu_advising"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDDS_cjMdPB2OJ5ZHe9HQyNlqZ8dRpyXjk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
