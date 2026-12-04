@@ -41,7 +41,7 @@ Facts from the plan (Plan §1, §13):
 ### Where we stand (03 Dec 2026)
 
 - Every screen of the plan exists and runs on dummy data (`MockApiService`).
-- `flutter analyze`: no issues. `flutter test`: **74 tests pass** (03 Dec 2026).
+- `flutter analyze`: no issues. `flutter test`: **83 tests pass** (04 Dec 2026).
 - A release APK is built: `dist/EDU-Advising.apk` (universal, Android 7.0+, ARM 32/64-bit and x86_64), rebuilt on 03 Dec 2026 on `E:\edu_advising`. **It has not been installed on a real phone yet.**
 - The project is on GitHub: `https://github.com/HasibOp/edu_advising` (branch `main`). All work up to 03 Dec is pushed (latest commits `5503f2a` and `bbfee67`).
 - Frontend: no coding work is left. Everything still open for the frontend is manual (phone test, data spot-check, screenshots) or a team decision.
@@ -83,7 +83,7 @@ The other laptop (where Phase 0 was done) has the project on `E:\edu_advising` a
 cd H:\Project\edu_advising
 flutter pub get
 flutter analyze            # must say: No issues found
-flutter test               # must say: All tests passed (74 tests)
+flutter test               # must say: All tests passed (83 tests)
 flutter run -d chrome      # quickest way to look at the app
 flutter run -d <phone>     # USB phone with USB debugging on
 ```
@@ -315,7 +315,7 @@ Architecture (Plan §14):
 - Layout: rows wrap instead of overflowing on 360 px phones and with large fonts.
 - The Administrator's open and close dates are checked for order (opening before closing).
 
-### 2.5 Tests (74, all passing on 03 Dec 2026)
+### 2.5 Tests (83, all passing on 04 Dec 2026)
 
 | File | Tests | What it covers |
 |---|---|---|
@@ -324,6 +324,7 @@ Architecture (Plan §14):
 | `test/concurrency_test.dart` | 1 | 50 parallel requests, 35 seats, exactly 35 succeed |
 | `test/data_test.dart` | 6 | Offer list, routine, exams, faculty, prerequisites |
 | `test/widget_smoke_test.dart` | 13 | Every role's screens at phone size, the clash alert and its two buttons, split-lab routine, split-lab seat change (part picker), no Drop button, reason required, one-semester PDF, dark-mode inputs |
+| `test/firebase_login_test.dart` | 9 | Online backend login (B3): hidden email mapping, role check, Dean, disabled account, wrong password, session restore, logout, offline switch |
 | `test/layout_test.dart` | 15 | Every role's screens at 360x740, 320x568 and 360x740 with 1.3x font; fails on any overflow |
 
 Plan §19 checklist:
@@ -497,16 +498,20 @@ Indexes (`firestore.indexes.json`): enrollments (studentId+status, sectionId+sta
 - [x] Seeded `edu-advising` on 04 Dec: 1,247 documents (users 68, usernames 68, faculty 55, courses 65, sections 351, students 12, transcript entries 552, finance 12, payments 22, enrolments 3, waitlist 1, extra requests 4, notices 6, FAQs 14, notifications 4, audit entries 5, catalog 4, settings 1).
 - [x] Checked: `233000001`, `drmk` and `admin` sign in through the Firebase Auth REST API with the demo password; a wrong password is refused (`INVALID_LOGIN_CREDENTIALS`); counts read back from Firestore match; `DRMK` -> `Dr. MK`, `isDean = true`.
 - Note: 26 sections have no teacher in the routine (project courses, the 4 "TBA" labs); only the Dean can manage them, as in the offline app.
-- To reseed before the demo (PowerShell, in `tool/seed`): `$env:EDU_DEMO_PASSWORD = "..."` then `node seed.mjs --reset`.
+- Already seeded by Claude on 04 Dec; nothing to run now. To reset the database later, for example before the demo (PowerShell, in `tool/seed`): `$env:EDU_DEMO_PASSWORD = "..."` then `node seed.mjs --reset`.
 
-#### B3. Login, logout and the offline switch (target 05 Dec)
-- [ ] `FirebaseApiService.login`: username -> `usernames/{key}` -> hidden email -> `signInWithEmailAndPassword`; read `users/{uid}`; reject a wrong role ("This account is not a Student account") and a `disabled` account; keep today's error messages ("No student account found for ...", "Wrong password").
-- [ ] Logout signs out of Firebase Auth (today logout only clears the providers).
-- [ ] The app restores the last login when it is opened again (Firebase keeps the session).
-- [ ] Hidden offline switch on the login screen (long-press the EDU seal): "Offline demo mode" uses `MockApiService`; the login screen shows a small "Offline demo" label while it is on.
-- [ ] `main.dart` chooses `FirebaseApiService` by default.
-- [ ] Starter `firestore.rules` (deployed): only signed-in users that have a `users/{uid}` document may read; writes stay closed until each step opens them. Reason: anyone can create a bare login with the app's public key, but only the seed script and the Administrator create `users` documents. The full rules come in B9.
-- Done when: all four demo roles sign in with the real password on the phone; a wrong password and a wrong role are refused.
+#### B3. Login, logout and the offline switch — **DONE (04 Dec 2026)**, phone check pending
+- [x] `lib/services/firebase_api_service.dart` (`FirebaseApiService`): username -> hidden email (`FirebaseApiService.emailFor`, same rule as the seed: `Dr. MK` -> `drmk@eduadvising.app`) -> `signInWithEmailAndPassword` -> reads `users/{uid}`; refuses a wrong role (same messages as the offline app, for example "No instructor account found for ..."), a `disabled` account and a login without a profile, and signs such a login out again. Wrong password: "Wrong username or password." Also clear messages for no internet and too many attempts. Methods of later steps throw "not ready yet (backend step B4 ...)".
+- [x] `ApiService` gets `usesRealPasswords`, `restoreSession()` and `logout()` (the offline demo: false, null, nothing).
+- [x] Logout also signs out of Firebase Auth (`AuthProvider.logout`).
+- [x] The last login is restored when the app is opened again (login screen calls `AuthProvider.restore()` and opens the home screen).
+- [x] Hidden offline switch: **long-press the EDU logo on the login screen**; an "Offline demo" label shows while it is on; switching rebuilds every provider and returns to the login screen (`lib/services/app_mode.dart`, `AppMode`).
+- [x] Demo accounts list: in the online version it fills only the username (the password is typed, so it is never inside the APK); the offline demo still fills any password.
+- [x] `main.dart` uses `FirebaseApiService` by default, `MockApiService` for the offline switch.
+- [x] Starter `firestore.rules` deployed to `edu-advising` (`firebase.json` now points to `firestore.rules` and `firestore.indexes.json`): reads only for signed-in logins with an active `users/{uid}` document; every write closed. Checked live: a seeded student reads (200) but cannot write (403); a bare login made with the public key and an unauthenticated request get 403.
+- [x] Tests: `test/firebase_login_test.dart` (9 tests with `firebase_auth_mocks` and `fake_cloud_firestore`: email mapping, right role, Dean, wrong role, disabled, no profile, wrong password, empty fields, session restore and logout, long-press switch). All 83 tests pass; `flutter analyze` clean.
+- [ ] Phone check (Hasibur): install `dist/EDU-Advising-B3-test.apk`; sign in as `233000001`, `TRINA`, `Dr. MK` and `admin` with the demo password; a wrong password and a wrong role are refused; close and reopen the app (still signed in); log out; long-press the logo (Offline demo works without internet). Screens after login show "not ready yet" until B4.
+- Done when: the phone check passes.
 
 #### B4. Read data from Firestore (target 06 Dec)
 - [ ] `Catalog` loads routine, exams, faculty and prerequisites from Firestore once after login (cached on the phone by Firestore); offline mode keeps the bundled data.

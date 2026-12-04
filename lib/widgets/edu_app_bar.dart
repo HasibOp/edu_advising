@@ -137,7 +137,7 @@ void logout(BuildContext context) {
   context.read<StaffProvider>().clear();
   context.read<AdminProvider>().clear();
   context.read<NotificationProvider>().clear();
-  context.read<AuthProvider>().logout();
+  context.read<AuthProvider>().logout(); // also signs out of Firebase
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(builder: (_) => const LoginScreen()),
     (_) => false,

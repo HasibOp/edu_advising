@@ -521,6 +521,15 @@ class MockApiService implements ApiService {
   }
 
   @override
+  bool get usesRealPasswords => false;
+
+  @override
+  Future<AppUser?> restoreSession() async => null;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   Future<AppUser> login(String username, String password, UserRole role) async {
     await _delay();
     final id = username.trim();

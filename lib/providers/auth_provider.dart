@@ -38,9 +38,22 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void logout() {
+  bool get usesRealPasswords => _api.usesRealPasswords;
+
+  /// Signs the user back in when the app is opened again (Firebase keeps the session).
+  Future<AppUser?> restore() async {
+    final user = await _api.restoreSession();
+    if (user != null) {
+      _user = user;
+      notifyListeners();
+    }
+    return user;
+  }
+
+  Future<void> logout() async {
     _user = null;
     _error = null;
     notifyListeners();
+    await _api.logout();
   }
 }

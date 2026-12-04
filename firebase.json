@@ -1,1 +1,25 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"edu-advising","appId":"1:574151334647:android:59c221a36e7791d55351f2","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"edu-advising","configurations":{"android":"1:574151334647:android:59c221a36e7791d55351f2"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "edu-advising",
+          "appId": "1:574151334647:android:59c221a36e7791d55351f2",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "edu-advising",
+          "configurations": {
+            "android": "1:574151334647:android:59c221a36e7791d55351f2"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

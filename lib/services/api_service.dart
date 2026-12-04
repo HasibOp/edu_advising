@@ -24,7 +24,16 @@ class ConflictException extends ApiException {
 enum ClearanceAction { give, revoke, special }
 
 abstract class ApiService {
+  /// True when the password is really checked (Firebase). The offline demo
+  /// accepts any non-empty password.
+  bool get usesRealPasswords;
+
   Future<AppUser> login(String username, String password, UserRole role);
+
+  /// The user still signed in from the last time the app was open, or null.
+  Future<AppUser?> restoreSession();
+
+  Future<void> logout();
 
   Future<Student> fetchStudent(String studentId);
   Future<List<Student>> fetchStudents();

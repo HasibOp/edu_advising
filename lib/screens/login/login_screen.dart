@@ -5,6 +5,7 @@ import '../../data/demo_data.dart';
 import '../../models/app_user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/notification_provider.dart';
+import '../../services/app_mode.dart';
 import '../../utils/app_config.dart';
 import '../../utils/app_theme.dart';
 import '../admin/admin_shell.dart';
@@ -23,6 +24,16 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   UserRole _role = UserRole.student;
   bool _obscure = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Firebase keeps the last session: open the home screen straight away.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final user = await context.read<AuthProvider>().restore();
+      if (user != null && mounted) _openHome(user);
+    });
+  }
 
   @override
   void dispose() {
@@ -48,6 +59,10 @@ class _LoginScreenState extends State<LoginScreen> {
     final auth = context.read<AuthProvider>();
     final user = await auth.login(_username.text, _password.text, _role);
     if (user == null || !mounted) return;
+    _openHome(user);
+  }
+
+  void _openHome(AppUser user) {
     context.read<NotificationProvider>().load(user);
     final Widget home = switch (user.role) {
       UserRole.student => const StudentShell(),
@@ -61,7 +76,8 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _role = role;
       _username.text = username;
-      _password.text = 'demo';
+      // The offline demo accepts any password; the online version needs the real one.
+      _password.text = context.read<AuthProvider>().usesRealPasswords ? '' : 'demo';
     });
     context.read<AuthProvider>().clearError();
   }
@@ -112,7 +128,26 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Image.asset('assets/images/edu_logo.png', height: 92),
+            // Hidden switch: long-press the logo for the offline demo (backup without internet).
+            GestureDetector(
+              onLongPress: () => context.read<AppMode>().toggle(),
+              child: Image.asset('assets/images/edu_logo.png', height: 92),
+            ),
+            if (context.watch<AppMode>().isOffline) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.gold.withAlpha(40),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text('Offline demo',
+                      style: TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             const Text('Sign in to your portal',
                 textAlign: TextAlign.center,
@@ -246,9 +281,15 @@ class _LoginScreenState extends State<LoginScreen> {
         child: ExpansionTile(
           iconColor: Colors.white,
           collapsedIconColor: Colors.white,
-          title: const Text('Demo accounts (any password)',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
-          subtitle: Text('Tap one to fill the form',
+          title: Text(
+              context.read<AuthProvider>().usesRealPasswords
+                  ? 'Demo accounts'
+                  : 'Demo accounts (any password)',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
+          subtitle: Text(
+              context.read<AuthProvider>().usesRealPasswords
+                  ? 'Tap one to fill the username, then type the demo password'
+                  : 'Tap one to fill the form',
               style: TextStyle(color: Colors.white.withAlpha(170), fontSize: 12)),
           children: [
             for (final s in kDemoStudents) tile(UserRole.student, s.id, '${s.name} - ${s.note}'),
