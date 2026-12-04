@@ -27,7 +27,7 @@ import '../utils/formatters.dart';
 /// the data (Spark plan, no server code). Every check also runs again in the
 /// Firestore Security Rules (`firestore.rules`).
 ///
-/// Built step by step (PROJECT_ROADMAP.md, Phase 4): B3 login and session;
+/// Built in backend steps: B3 login and session;
 /// B4 reads; B5 advising core (advising_transaction.dart); B6 requests and
 /// admin tools; B7 accounts; B8 live updates (snapshot listeners).
 

@@ -89,7 +89,7 @@ class AccountRules {
   }
 
   /// The student after a finance change: dues, paid and required amount from
-  /// [finance], and the clearance recalculated with the rule of Plan §3.
+  /// [finance], and the clearance recalculated with the clearance rule.
   static Student withFinance(Student s, FinanceSummary finance, {bool? specialConsideration}) {
     final special = specialConsideration ?? s.specialConsideration;
     final (status, type) = ClearanceRules.evaluate(

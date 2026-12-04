@@ -1,5 +1,5 @@
-/// A student's application for special consideration (Plan §10.10
-/// `clearanceRequests`): a Not cleared student explains their case, the
+/// A student's application for special consideration (stored in
+/// `specialRequests`): a Not cleared student explains their case, the
 /// Administrator approves (the student becomes "Special consideration") or rejects.
 enum SpecialStatus {
   pending('Pending'),

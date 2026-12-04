@@ -136,7 +136,7 @@ abstract class ApiService {
   Future<void> deleteFaculty(AppUser actor, String shortForm);
 
   // Finance (Administrator). "Paid" is always the sum of the payment records;
-  // every change recalculates dues and clearance (Plan §3).
+  // every change recalculates dues and clearance.
 
   Future<FinanceSummary> updateFinance(AppUser actor, String studentId,
       {required double semesterFee,
