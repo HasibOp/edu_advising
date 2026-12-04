@@ -31,7 +31,7 @@ Status labels:
 | 2 | Frontend, all screens on dummy data (Plan §17 Phase A) | **01 Nov 2026** | DONE |
 | 3 | Frontend wrap-up before submission | **01 Nov 2026** | IN PROGRESS: code and screenshots done; phone test and data spot-check remain (§3) |
 | 4 | Backend: Firebase, database, CRUD (Plan §17 Phase B) | **13 Dec 2026** | DONE in code (B1-B10, 04 Dec); the phone test (§4.5) remains |
-| 5 | Report, demo video, viva (Plan §17 Phase C) | **12-13 Dec 2026** | TODO |
+| 5 | Report, demo video, viva (Plan §17 Phase C) | **12-13 Dec 2026** | IN PROGRESS: report drafted (team fills 2 parts), video script ready, viva guides ready; recording TODO |
 
 Facts from the plan (Plan §1, §13):
 - Flutter frontend; Firebase backend (Auth, Firestore, Cloud Functions, FCM, Storage).
@@ -59,7 +59,7 @@ Facts from the plan (Plan §1, §13):
 | 5 | ~~Take a screenshot of every screen for the report (§3.3)~~ DONE 04 Dec: `dist/screenshots/` | - | Plan §17 step 12 |
 | 6 | Answer the open decisions (§ Open decisions) | Team | Faculty contact data; class times of the 4 "TBA" lab sections |
 | 7 | Backend (Phase 4): code DONE; run the backend phone test script (§4.5) on two phones | Hasibur | Due 13 Dec; nothing of the backend was tried on a real phone yet |
-| 8 | Report, video, viva (Phase 5) | All four | Due 12-13 Dec |
+| 8 | Report (fill contributions and phone result), record the video, practise the viva (Phase 5) | All four | Due 12-13 Dec |
 
 ---
 
@@ -724,15 +724,17 @@ Done when every step behaves as written. Record the result (date, phones, anythi
 
 ---
 
-## Phase 5: Report, demo video, viva, due 12-13 Dec 2026 (TODO)
+## Phase 5: Report, demo video, viva, due 12-13 Dec 2026 (IN PROGRESS: report and video script drafted 04 Dec)
 
 From Plan §17 Phase C and the course outline (Plan §1):
 
-| # | Deliverable | Content | Due |
-|---|---|---|---|
-| 5.1 | PDF report | Problem, roles, ER diagram (Plan §10 relationships), flow, screenshots, tech stack, concurrency testing, self-evaluation; **group 6** (no group name) | 12 Dec 2026 |
-| 5.2 | Demo video | 10 minutes or less; every member speaks | 12 Dec 2026 |
-| 5.3 | Viva preparation | Why a transaction, how seats are protected, how roles are enforced, clearance logic, why clashes only warn and there is no credit limit (Plan §17 Phase C) | 13 Dec 2026 |
+| # | Deliverable | Content | Due | Status |
+|---|---|---|---|---|
+| 5.1 | PDF report | Problem, roles, ER diagram (Plan §10 relationships), flow, screenshots, tech stack, concurrency testing, self-evaluation; **group 6** (no group name) | 12 Dec 2026 | **DRAFT DONE** (04 Dec): `docs/EDU_Advising_Project_Report.docx` + `.pdf`, 19 pages. **Team: fill the two yellow parts** (contribution of each member, §11.5; phone test result, §9.4), then export the PDF again (Word: File -> Save As -> PDF, or `docs/report/export_pdf.ps1`) |
+| 5.2 | Demo video | 10 minutes or less; every member speaks | 12 Dec 2026 | **SCRIPT DONE** (04 Dec): `docs/EDU_Advising_Demo_Video_Script.docx` (timed, a part for each member, two-phone demo). Recording: TODO |
+| 5.3 | Viva preparation | Why a transaction, how seats are protected, how roles are enforced, clearance logic, why clashes only warn and there is no credit limit (Plan §17 Phase C) | 13 Dec 2026 | **GUIDES DONE**: `docs/EDU_Advising_Frontend_Viva_Guide.pdf`, `docs/EDU_Advising_Backend_Viva_Guide.pdf`. Team: read and practise Part K aloud |
+
+The files in `docs/` are not in the repository (share them in the group). They are generated: `python docs/make_backend_viva_guide.py` (guide; `--diagrams docs/report/img` for the report's figures), `cd docs/report; node make_report.cjs; powershell -File export_pdf.ps1` (report), `node make_video_script.cjs` (script). Edit the Word files directly for small changes; rerunning a generator overwrites them.
 
 ---
 
